@@ -120,14 +120,14 @@ Follow these steps in exact order. Every command can be copy-pasted directly.
 Open **PowerShell** (Windows) or **Terminal** (macOS/Linux), navigate to where you want the project (for example `D:\` or `Desktop`), and run:
 
 ```powershell
-git clone https://github.com/ayush-viradiya/Aura-OS.git
-cd Aura-OS
+git clone https://github.com/ayush-viradiya/AuraOS.git
+cd AuraOS
 ```
 
 ---
 
 ### Step 3: Set Up the Isolated Environment & Install Libraries
-Still inside the `Aura-OS` folder, run these commands one by one:
+Still inside the `AuraOS` folder, run these commands one by one:
 
 #### On Windows (PowerShell)
 ```powershell
