@@ -92,7 +92,10 @@ def save_api_keys(gemini_api_key: str) -> None:
 
     data = _read_for_write()
 
-    data["gemini_api_key"] = gemini_api_key.strip()
+    from core import secretstore
+    data["gemini_api_key"] = secretstore.protect(
+        gemini_api_key.strip(), "gemini_api_key"
+    )
     if data["gemini_api_key"]:
         data.pop("local_only", None)     # a key given is a choice to use Gemini again
     _write_config(data)
@@ -103,7 +106,9 @@ def load_api_keys() -> dict:
     for attempt in range(3):
         try:
             data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
+            if not isinstance(data, dict):
+                return {}
+            return _revealed_api_values(data)
         except Exception as e:
             if attempt == 2:
                 # Plain text: an emoji here raised UnicodeEncodeError on a
@@ -113,8 +118,48 @@ def load_api_keys() -> dict:
             time.sleep(0.05)
     return {}
 
+
+def _revealed_api_values(data: dict) -> dict:
+    """Return a runtime view of settings with stored secrets revealed."""
+    from copy import deepcopy
+    from core import secretstore
+
+    out = deepcopy(data)
+    gemini_key = out.get("gemini_api_key")
+    if isinstance(gemini_key, str):
+        out["gemini_api_key"] = secretstore.reveal(
+            gemini_key, "gemini_api_key"
+        )
+
+    plugin_config = out.get("plugin_config")
+    if isinstance(plugin_config, dict):
+        for namespace, values in plugin_config.items():
+            if not isinstance(values, dict):
+                continue
+            for key, value in list(values.items()):
+                if _secret_key(key) and isinstance(value, str):
+                    values[key] = secretstore.reveal(
+                        value, f"plugin:{namespace}:{key}"
+                    )
+
+    providers = out.get("providers")
+    if isinstance(providers, dict):
+        creds = providers.get("creds")
+        if isinstance(creds, dict):
+            for provider_id, values in creds.items():
+                if not isinstance(values, dict):
+                    continue
+                for key, value in list(values.items()):
+                    if _secret_key(key) and isinstance(value, str):
+                        values[key] = secretstore.reveal(
+                            value, f"provider:{provider_id}:{key}"
+                        )
+    return out
+
 def get_gemini_key() -> str | None:
-    return load_api_keys().get("gemini_api_key")
+    from core import secretstore
+    stored = load_api_keys().get("gemini_api_key")
+    return secretstore.reveal(stored, "gemini_api_key") if stored else None
 
 def is_configured() -> bool:
     key = get_gemini_key()
@@ -188,24 +233,21 @@ def save_push_to_talk_enabled(enabled: bool) -> None:
     _save_flag("push_to_talk_enabled", enabled)
 
 
-HUD_STYLES = ("face", "core")
+HUD_STYLES = ("deck", "face", "core")
 
 
 def get_hud_style() -> str:
-    """Which centrepiece the HUD draws: the animated head, or the reactor core.
+    """Which centrepiece the HUD draws: the deck, the animated head, or the reactor core.
 
-    Taste, not capability — both render in the same software painter and cost
-    about the same. Defaults to the head because that is what MARK LIV shipped
-    with; anyone who preferred the older look can switch back in ⚙ and the
-    choice survives a restart.
+    Defaults to the Deck (Mark LVIII); any choice already made is kept.
     """
-    v = str(load_api_keys().get("hud_style", "face")).strip().lower()
-    return v if v in HUD_STYLES else "face"
+    v = str(load_api_keys().get("hud_style", "deck")).strip().lower()
+    return v if v in HUD_STYLES else "deck"
 
 
 def save_hud_style(style: str) -> None:
     s = str(style or "").strip().lower()
-    _save_flag("hud_style", s if s in HUD_STYLES else "face")
+    _save_flag("hud_style", s if s in HUD_STYLES else "deck")
 
 
 def get_ui_scale() -> float:
@@ -247,17 +289,11 @@ def save_thinking_enabled(enabled: bool) -> None:
 def get_turn_tuning() -> dict:
     """How eagerly the server decides you have stopped speaking.
 
-    OFF by default, and that default was earned. Cutting turns shorter looks
-    like a free speed win and is not: proactive audio has to judge whether an
-    utterance was even addressed to the assistant, and a turn clipped early
-    gives it less to judge, so it stays quiet — and the reply to your first
-    sentence only arrives once your second one has given it enough context.
-    That reads as the assistant being a turn behind, which is far worse than
-    the fraction of a second the tuning saves.
-
-    Turn it on with "turn_tuning": {"enabled": true} if your own microphone and
-    speaking pace suit it. `silence_ms` is the one that is felt: the pause the
-    server sits through before accepting your turn is over.
+    Enabled by default with a moderate 550 ms end-of-speech pause and high end
+    sensitivity, reducing the dead air after a spoken request without removing
+    the prefix needed to capture its first sounds. Users can opt out with
+    "turn_tuning": {"enabled": false}, or adjust the pause if their speaking
+    style needs more time between phrases.
     """
     cfg = load_api_keys().get("turn_tuning")
     cfg = cfg if isinstance(cfg, dict) else {}
@@ -269,7 +305,7 @@ def get_turn_tuning() -> dict:
             return default
 
     return {
-        "enabled":    bool(cfg.get("enabled", False)),
+        "enabled":    bool(cfg.get("enabled", True)),
         "silence_ms": _int("silence_ms", 550, 200, 3000),
         "prefix_ms":  _int("prefix_ms", 150, 0, 1000),
         # "high" = quicker to decide speech has ended.
@@ -360,8 +396,49 @@ def _patch_config(**fields) -> None:
     handled instead of nine."""
     ensure_config_dir()
     data = _read_for_write()
-    data.update(fields)
+    data.update(_protect_api_values(fields))
     _write_config(data)
+
+
+def _protect_api_values(values: dict) -> dict:
+    """Protect credentials before they are written as part of a config patch."""
+    from copy import deepcopy
+    from core import secretstore
+
+    out = deepcopy(values)
+    gemini_key = out.get("gemini_api_key")
+    if isinstance(gemini_key, str) and gemini_key:
+        out["gemini_api_key"] = (
+            gemini_key if secretstore.is_protected(gemini_key)
+            else secretstore.protect(gemini_key, "gemini_api_key")
+        )
+
+    plugin_config = out.get("plugin_config")
+    if isinstance(plugin_config, dict):
+        for namespace, values_by_key in plugin_config.items():
+            if not isinstance(values_by_key, dict):
+                continue
+            for key, value in list(values_by_key.items()):
+                if _secret_key(key) and isinstance(value, str) and value:
+                    if not secretstore.is_protected(value):
+                        values_by_key[key] = secretstore.protect(
+                            value, f"plugin:{namespace}:{key}"
+                        )
+
+    providers = out.get("providers")
+    if isinstance(providers, dict):
+        creds = providers.get("creds")
+        if isinstance(creds, dict):
+            for provider_id, values_by_key in creds.items():
+                if not isinstance(values_by_key, dict):
+                    continue
+                for key, value in list(values_by_key.items()):
+                    if _secret_key(key) and isinstance(value, str) and value:
+                        if not secretstore.is_protected(value):
+                            values_by_key[key] = secretstore.protect(
+                                value, f"provider:{provider_id}:{key}"
+                            )
+    return out
 
 
 def update_config(**fields) -> None:
@@ -388,9 +465,12 @@ def save_output_device(name: str) -> None:
     _patch_config(output_device=(name or "").strip())
 
 
-def get_plugin_enabled(plugin_name: str) -> bool:
-    """Plugins are enabled by default the moment they're discovered (opt-out model)."""
-    return load_api_keys().get("plugins_enabled", {}).get(plugin_name, True)
+def get_plugin_enabled(plugin_name: str, default: bool = True) -> bool:
+    """Plugins are enabled by default the moment they're discovered (opt-out model).
+    `default` is what to answer before the user chose.
+    """
+    v = load_api_keys().get("plugins_enabled", {}).get(plugin_name)
+    return v if isinstance(v, bool) else default
 
 
 # ── Per-plugin settings ("tokens" / connection details) ───────────────────────
@@ -401,9 +481,27 @@ def get_plugin_enabled(plugin_name: str) -> bool:
 # several printer plugins) can share ONE namespace.
 def get_plugin_config(namespace: str) -> dict:
     """All stored values for a namespace (empty dict if none set yet)."""
+    from core import secretstore
     cfg = load_api_keys().get("plugin_config")
     val = cfg.get(namespace) if isinstance(cfg, dict) else None
-    return dict(val) if isinstance(val, dict) else {}
+    out = dict(val) if isinstance(val, dict) else {}
+    for key, value in list(out.items()):
+        if _secret_key(key):
+            out[key] = secretstore.reveal(
+                str(value or ""), f"plugin:{namespace}:{key}"
+            )
+    return out
+
+
+def _secret_key(key: str) -> bool:
+    text = str(key or "").strip().lower()
+    return (
+        "password" in text
+        or "secret" in text
+        or "token" in text
+        or text in ("api_key", "apikey", "app_password")
+        or text.endswith("_key")
+    )
 
 
 def get_plugin_setting(namespace: str, key: str, default=None):
@@ -423,7 +521,14 @@ def save_plugin_config(namespace: str, values: dict) -> None:
     cur = pc.get(namespace)
     if not isinstance(cur, dict):
         cur = {}
-    cur.update(values)
+    from core import secretstore
+    for key, value in (values or {}).items():
+        text = str(value or "").strip()
+        cur[key] = (
+            secretstore.protect(text, f"plugin:{namespace}:{key}")
+            if _secret_key(key) and text
+            else text
+        )
     pc[namespace] = cur
     data["plugin_config"] = pc
     _write_config(data)
@@ -514,7 +619,14 @@ def get_provider_config(provider_id: str) -> dict:
     """Stored settings for one provider — address, model, key, limits."""
     creds = get_providers().get("creds")
     val = creds.get(provider_id) if isinstance(creds, dict) else None
-    return dict(val) if isinstance(val, dict) else {}
+    out = dict(val) if isinstance(val, dict) else {}
+    from core import secretstore
+    for key, value in list(out.items()):
+        if _secret_key(key) and isinstance(value, str):
+            out[key] = secretstore.reveal(
+                value, f"provider:{provider_id}:{key}"
+            )
+    return out
 
 
 def get_pipeline() -> dict:
@@ -562,7 +674,14 @@ def save_provider_config(provider_id: str, values: dict) -> None:
         creds = {}
     cur = creds.get(provider_id)
     cur = dict(cur) if isinstance(cur, dict) else {}
-    cur.update(values or {})
+    from core import secretstore
+    for key, value in (values or {}).items():
+        text = str(value or "").strip()
+        cur[key] = (
+            secretstore.protect(text, f"provider:{provider_id}:{key}")
+            if _secret_key(key) and text
+            else text
+        )
     creds[provider_id] = cur
     p["creds"] = creds
     _patch_config(providers=p)
@@ -651,10 +770,17 @@ def save_providers(mode: str = None, pipeline: dict = None, creds: dict = None,
     if creds is not None:
         store = block.get("creds")
         store = dict(store) if isinstance(store, dict) else {}
+        from core import secretstore
         for pid, values in (creds or {}).items():
             one = store.get(pid)
             one = dict(one) if isinstance(one, dict) else {}
-            one.update(values or {})
+            for key, value in (values or {}).items():
+                text = str(value or "").strip()
+                one[key] = (
+                    secretstore.protect(text, f"provider:{pid}:{key}")
+                    if _secret_key(key) and text
+                    else text
+                )
             store[pid] = one
         block["creds"] = store
     if sidecar is not None:
@@ -666,3 +792,46 @@ def save_providers(mode: str = None, pipeline: dict = None, creds: dict = None,
 
     data["providers"] = block
     _write_config(data)
+
+
+# ── Mark 58: how the interface looks (gui/look.py) ───────────────────────────
+UI_LOOK_DEFAULTS = {
+    "panels": "hud",        # hud | classic
+    "motion": "full",       # full | calm | off
+    "backdrop": "grid",     # grid | hex | stars | plain
+    "glow": 70,             # 0-100
+    "glass": 55,            # 0-100: how solid the panels are
+    "parallax": True,
+    "scanlines": True,
+    "boot": True,
+    "modules": {"systems": True, "windows": True, "network": True,
+                "status": True, "tasks": True},
+}
+_UI_LOOK_CHOICES = {"panels": ("hud", "classic"), "motion": ("full", "calm", "off"),
+                    "backdrop": ("grid", "hex", "stars", "plain")}
+
+
+def get_ui_look() -> dict:
+    raw = load_api_keys().get("ui_look")
+    raw = raw if isinstance(raw, dict) else {}
+    out = {}
+    for k, dv in UI_LOOK_DEFAULTS.items():
+        v = raw.get(k, dv)
+        if k in _UI_LOOK_CHOICES:
+            v = str(v).lower()
+            v = v if v in _UI_LOOK_CHOICES[k] else dv
+        elif isinstance(dv, bool):
+            v = bool(v) if isinstance(v, (bool, int)) else dv
+        elif isinstance(dv, int):
+            try:
+                v = max(0, min(100, int(v)))
+            except (TypeError, ValueError):
+                v = dv
+        elif isinstance(dv, dict):
+            v = {m: bool(v.get(m, on)) if isinstance(v, dict) else on for m, on in dv.items()}
+        out[k] = v
+    return out
+
+
+def save_ui_look(look: dict) -> None:
+    _save_flag("ui_look", {k: look[k] for k in UI_LOOK_DEFAULTS if k in look})

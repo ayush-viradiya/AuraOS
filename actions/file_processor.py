@@ -29,9 +29,8 @@ from datetime import datetime
 from core import gemini
 
 def _get_api_key() -> str:
-    config_path = Path(__file__).resolve().parent.parent / "config" / "api_keys.json"
-    with open(config_path, "r", encoding="utf-8") as f:
-        return json.load(f)["gemini_api_key"]
+    from memory.config_manager import get_gemini_key
+    return get_gemini_key() or ""
 
 
 def _gemini_client(tier: str = gemini.SMART):
@@ -85,6 +84,17 @@ def _output_path(src: Path, suffix: str, new_ext: str = None) -> Path:
     name = f"{src.stem}_{suffix}{ext}"
     return src.parent / name
 
+
+IMAGE_DESCRIPTION_PROMPT = (
+    "Describe the image accurately and in useful detail. Identify the main subjects and "
+    "objects; state where they are and their spatial relationships; describe the background "
+    "and environment, colors, shapes, visible characteristics, actions and interactions; "
+    "transcribe readable text when possible; and include relevant small details. Separate "
+    "direct visual observations from uncertain interpretations, and do not invent details "
+    "that cannot be established from the image."
+)
+
+
 def _process_image(path: Path, action: str, params: dict, speak=None) -> str:
     try:
         from PIL import Image
@@ -96,11 +106,10 @@ def _process_image(path: Path, action: str, params: dict, speak=None) -> str:
     if action in ("describe", "ocr", "analyze", "read", "extract_text"):
         try:
             model  = _gemini_client()
-            img    = Image.open(path)
             prompt = {
-                "describe": "Describe this image in detail.",
+                "describe": IMAGE_DESCRIPTION_PROMPT,
                 "ocr":      "Extract all text visible in this image. Return only the text, formatted clearly.",
-                "analyze":  "Analyze this image thoroughly: objects, colors, composition, any text, context.",
+                "analyze":  IMAGE_DESCRIPTION_PROMPT,
                 "read":     "Read all text in this image, preserving structure and formatting.",
                 "extract_text": "Extract all text from this image.",
             }.get(action, "Describe this image.")
@@ -108,13 +117,16 @@ def _process_image(path: Path, action: str, params: dict, speak=None) -> str:
             if params.get("instruction"):
                 prompt = params["instruction"]
 
-            response = model.generate_content([prompt, img])
-            result   = response.text.strip()
+            with Image.open(path) as img:
+                response = model.generate_content([prompt, img])
+            result = str(getattr(response, "text", "") or "").strip()
+            if not result:
+                raise RuntimeError("the vision model returned no image description")
 
             if len(result) > 500 and params.get("save", True):
                 out = _output_path(path, "result", ".txt")
                 out.write_text(result, encoding="utf-8")
-                return f"{result[:300]}...\n\nFull result saved to: {out}"
+                return f"{result}\n\nFull result saved to: {out}"
             return result
         except Exception as e:
             return f"AI image analysis failed: {e}"
@@ -193,7 +205,7 @@ def _process_pdf(path: Path, action: str, params: dict, speak=None) -> str:
                 with open(path, "rb") as f:
                     reader = PyPDF2.PdfReader(f)
                     for page in reader.pages:
-                        text += page.extract_text() + "\n"
+                        text += (page.extract_text() or "") + "\n"
             except ImportError:
                 return ""
         return text[:max_chars]
@@ -287,6 +299,9 @@ def _process_text_doc(path: Path, file_type: str, action: str,
             out.write_text(content, encoding="utf-8")
             return f"Text extracted. Saved: {out.name}"
         return content[:2000]
+
+    if action == "to_pdf":
+        return _text_to_pdf(path, content)
 
     instruction = params.get("instruction", "")
     prompt_map  = {
@@ -534,26 +549,52 @@ def _process_audio(path: Path, action: str, params: dict, speak=None) -> str:
             return f"Info failed: {e}"
 
     if action == "transcribe":
+        mime = {
+            "mp3": "audio/mp3", "wav": "audio/wav",
+            "ogg": "audio/ogg", "opus": "audio/ogg", "m4a": "audio/mp4",
+            "aac": "audio/aac", "flac": "audio/flac",
+        }.get(path.suffix.lstrip(".").lower(), "audio/mpeg")
+        result = ""
+        gemini_err = None
         try:
-            model   = _gemini_client()
+            model = _gemini_client()
             content = path.read_bytes()
-            mime    = {
-                "mp3": "audio/mp3", "wav": "audio/wav",
-                "ogg": "audio/ogg", "m4a": "audio/mp4",
-                "aac": "audio/aac", "flac": "audio/flac",
-            }.get(path.suffix.lstrip(".").lower(), "audio/mpeg")
+            from google.genai import types as _gtypes
+            audio_part = _gtypes.Part.from_bytes(data=content, mime_type=mime)
             response = model.generate_content([
                 "Transcribe all speech in this audio file accurately.",
-                {"mime_type": mime, "data": content}
+                audio_part,
             ])
-            result = response.text.strip()
-            if params.get("save", True):
-                out = _output_path(path, "transcript", ".txt")
-                out.write_text(result, encoding="utf-8")
-                return f"Transcription saved: {out.name}\n\nPreview: {result[:300]}"
-            return result
+            result = (getattr(response, "text", None) or "").strip()
         except Exception as e:
-            return f"Transcription failed: {e}"
+            gemini_err = e
+
+        # Offline fallback via core.stt.FasterWhisperSTT if Gemini failed or returned empty
+        if not result:
+            try:
+                import numpy as np
+                from pydub import AudioSegment
+                from core.stt import FasterWhisperSTT
+
+                seg = AudioSegment.from_file(path).set_channels(1).set_frame_rate(16000)
+                samples = np.array(seg.get_array_of_samples(), dtype=np.float32)
+                max_val = float(1 << (8 * seg.sample_width - 1))
+                if max_val > 0:
+                    samples /= max_val
+                stt = FasterWhisperSTT(model_name="base")
+                result = (stt.transcribe(samples) or "").strip()
+            except Exception as stt_err:
+                if gemini_err:
+                    return f"Transcription failed: {gemini_err} (local STT fallback: {stt_err})"
+                return f"Transcription failed: {stt_err}"
+
+        if not result:
+            return "Transcription failed: no speech detected."
+        if params.get("save", True):
+            out = _output_path(path, "transcript", ".txt")
+            out.write_text(result, encoding="utf-8")
+            return f"Transcription saved: {out.name}\n\nPreview: {result[:300]}"
+        return result
 
     if action == "convert":
         fmt = params.get("format", "mp3").lstrip(".")
@@ -784,13 +825,89 @@ def _process_pptx(path: Path, action: str, params: dict, speak=None) -> str:
 from core import outcome
 
 
+def _text_to_pdf(src_path: Path, content: str) -> str:
+    """Render Markdown / text / docx content to a crisp multi-page A4 PDF."""
+    import textwrap
+    from PIL import Image, ImageDraw, ImageFont
+
+    out = src_path.with_suffix(".pdf")
+    w, h = 1240, 1754  # A4 at 150 DPI
+    margin_x, margin_y = 90, 90
+    max_chars = 88
+
+    try:
+        font_body = ImageFont.truetype("arial.ttf", 22)
+        font_h1 = ImageFont.truetype("arialbd.ttf", 30)
+    except Exception:
+        font_body = ImageFont.load_default()
+        font_h1 = font_body
+
+    wrapped_lines: list[tuple[str, bool]] = []
+    for raw_line in content.splitlines():
+        line = raw_line.rstrip()
+        is_hdr = line.startswith("#")
+        clean = line.lstrip("#").strip() if is_hdr else line
+        if not clean:
+            wrapped_lines.append(("", False))
+            continue
+        wrap_w = 64 if is_hdr else max_chars
+        for part in textwrap.wrap(clean, width=wrap_w) or [""]:
+            wrapped_lines.append((part, is_hdr))
+
+    pages: list[Image.Image] = []
+    img = Image.new("RGB", (w, h), "white")
+    draw = ImageDraw.Draw(img)
+    y = margin_y
+
+    for text_line, is_hdr in wrapped_lines:
+        step_y = 42 if is_hdr else 30
+        if y + step_y > h - margin_y:
+            pages.append(img)
+            img = Image.new("RGB", (w, h), "white")
+            draw = ImageDraw.Draw(img)
+            y = margin_y
+        if text_line:
+            draw.text((margin_x, y), text_line, fill=(15, 23, 42), font=font_h1 if is_hdr else font_body)
+        y += step_y
+
+    pages.append(img)
+    pages[0].save(str(out), "PDF", resolution=150.0, save_all=True, append_images=pages[1:])
+    return f"Converted to PDF: {out.resolve()}"
+
+
+_BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+def _locate_file(raw: str) -> Path | None:
+    p = Path(raw).expanduser()
+    if p.exists() and p.is_file():
+        return p
+    name = p.name
+    if not name:
+        return None
+    roots = [
+        _BASE_DIR / "reports",
+        _BASE_DIR / "memory" / "tasks",
+        Path.home() / "Desktop",
+        Path.home() / "Documents",
+        Path.home() / "Downloads",
+    ]
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for cand in root.rglob(name):
+            if cand.is_file():
+                return cand
+    return None
+
+
 def file_processor(parameters: dict, player=None, speak=None) -> str:
     file_path_str = parameters.get("file_path", "").strip()
     if not file_path_str:
         return "No file path provided."
 
-    path = Path(file_path_str)
-    if not path.exists():
+    path = _locate_file(file_path_str)
+    if path is None:
         return f"File not found: {file_path_str}"
     if not path.is_file():
         return f"Path is not a file: {file_path_str}"
@@ -853,11 +970,11 @@ def file_processor(parameters: dict, player=None, speak=None) -> str:
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────
 TOOL = {
     "name": "file_processor",
-    "description": "Processes any file that the user has uploaded or dropped onto the interface. Use this when the user refers to an uploaded file and wants an action on it. Supports: images (describe/ocr/resize/compress/convert), PDFs (summarize/extract_text/to_word), Word docs & text files (summarize/fix/reformat/translate), CSV/Excel (analyze/stats/filter/sort/convert), JSON/XML (validate/format/analyze), code files (explain/review/fix/optimize/run/document/test), audio (transcribe/trim/convert/info), video (trim/extract_audio/extract_frame/compress/transcribe/info), archives (list/extract), presentations (summarize/extract_text). ALWAYS call this tool when a file has been uploaded and the user gives a command about it. If the user's command is ambiguous, pick the most logical action for that file type.",
+    "description": "Processes any file that the user has uploaded, dropped onto the interface, or created via a task/report. Supports: images (describe/ocr/resize/compress/convert), PDFs (summarize/extract_text/to_word), Word docs, Markdown & text files (summarize/fix/reformat/translate/to_pdf), CSV/Excel (analyze/stats/filter/sort/convert), JSON/XML (validate/format/analyze), code files (explain/review/fix/optimize/run/document/test), audio (transcribe/trim/convert/info), video (trim/extract_audio/extract_frame/compress/transcribe/info), archives (list/extract), presentations (summarize/extract_text). ALWAYS call this tool when a file has been uploaded and the user gives a command about it. If the user's command is ambiguous, pick the most logical action for that file type.",
     # Used in place of `description` only when a small model is on a tool
     # budget - Gemini still gets the full text. See providers/schema.py.
     "brief": (
-        "Reads a local file and answers questions about it or summarises it. Put the path in 'path' and what is wanted in 'query'."
+        "Reads or converts a local file (summarize, extract, to_pdf, to_word). Put the path in 'file_path' and the action in 'action'."
     ),
     "tier": "core",
     "parameters": {
@@ -869,7 +986,7 @@ TOOL = {
             },
             "action": {
                 "type": "STRING",
-                "description": "What to do with the file. Examples by type:\nimage: describe | ocr | resize | compress | convert | info\npdf: summarize | extract_text | to_word | info\ndocx/txt: summarize | fix | reformat | translate_hint | word_count | to_bullet\ncsv/excel: analyze | stats | filter | sort | convert | info\njson: validate | format | analyze | to_csv\ncode: explain | review | fix | optimize | run | document | test\naudio: transcribe | trim | convert | info\nvideo: trim | extract_audio | extract_frame | compress | transcribe | info | convert\narchive: list | extract\npptx: summarize | extract_text | analyze"
+                "description": "What to do with the file. Examples by type:\nimage: describe | ocr | resize | compress | convert | info\npdf: summarize | extract_text | to_word | info\ndocx/txt/md: summarize | fix | reformat | translate_hint | word_count | to_bullet | to_pdf\ncsv/excel: analyze | stats | filter | sort | convert | info\njson: validate | format | analyze | to_csv\ncode: explain | review | fix | optimize | run | document | test\naudio: transcribe | trim | convert | info\nvideo: trim | extract_audio | extract_frame | compress | transcribe | info | convert\narchive: list | extract\npptx: summarize | extract_text | analyze"
             },
             "instruction": {
                 "type": "STRING",

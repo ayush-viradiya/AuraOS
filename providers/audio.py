@@ -147,8 +147,11 @@ def _salvage(data: bytes, want_rate: int) -> bytes:
     if i < 0 or len(data) < 28:
         return b""
     try:
-        rate = struct.unpack_from("<I", data, data.find(b"fmt ") + 12)[0]
-        channels = struct.unpack_from("<H", data, data.find(b"fmt ") + 10)[0]
+        fmt_idx = data.find(b"fmt ")
+        if fmt_idx < 0:
+            raise ValueError("missing fmt chunk")
+        rate = struct.unpack_from("<I", data, fmt_idx + 12)[0]
+        channels = struct.unpack_from("<H", data, fmt_idx + 10)[0]
     except Exception:
         rate, channels = want_rate, 1
     body = data[i + 8:]

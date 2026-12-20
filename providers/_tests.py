@@ -922,12 +922,32 @@ def test_local_models_get_a_smaller_prompt():
     check(f"the budget shrinks the prompt ({full:,} -> {cut:,})", cut < full)
 
 
+def test_live_voice_turn_tuning():
+    from unittest.mock import patch
+    from memory import config_manager
+
+    section("[13] Live voice turn responsiveness")
+    with patch.object(config_manager, "load_api_keys", return_value={}):
+        tuning = config_manager.get_turn_tuning()
+        check("end-of-speech tuning is enabled for an untouched config",
+              tuning["enabled"])
+        check("moderate silence threshold and prefix are retained",
+              tuning["silence_ms"] == 550 and tuning["prefix_ms"] == 150)
+        check("proactive audio remains enabled",
+              config_manager.get_proactive_audio_enabled())
+
+    with patch.object(config_manager, "load_api_keys",
+                      return_value={"turn_tuning": {"enabled": False}}):
+        check("an explicit user opt-out is respected",
+              not config_manager.get_turn_tuning()["enabled"])
+
+
 def test_voices_follow_the_language():
     """A Piper voice is trained for one language; the pipeline already knows
     which one the user spoke."""
     from importlib.util import find_spec
 
-    section("[13] The voice follows the language spoken")
+    section("[14] The voice follows the language spoken")
     if find_spec("piper") is None:
         check("piper installed (skipped)", True, "not installed - skipped")
         return
@@ -1092,6 +1112,7 @@ async def main() -> int:
     test_what_reaches_the_voice()
     test_reasoning_is_not_read_aloud()
     test_local_models_get_a_smaller_prompt()
+    test_live_voice_turn_tuning()
     test_voices_follow_the_language()
     test_voice_folder_is_writable()
     test_a_chosen_voice_downloads_itself()

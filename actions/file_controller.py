@@ -4,6 +4,8 @@ import platform
 from pathlib import Path
 from datetime import datetime
 
+from core.user_paths import desktop_dir
+
 try:
     import send2trash
     _SEND2TRASH = True
@@ -90,27 +92,32 @@ def _restore_from_trash(original: Path) -> str:
             f"automatically, but it is there and can be restored by hand.")
 
 
+_BASE_DIR = Path(__file__).resolve().parent.parent
+
 _SAFE_ROOTS: list[Path] = [
     Path.home(),
+    _BASE_DIR / "reports",
+    _BASE_DIR / "memory" / "tasks",
+    _BASE_DIR / "memory" / "knowledge",
+    _BASE_DIR / "uploads",
 ]
 
 def _is_safe_path(target: Path) -> bool:
     """Is the given path inside _SAFE_ROOTS? If not, reject the operation."""
     try:
         resolved = target.resolve()
-        return any(
+        if any(
             resolved == root.resolve() or resolved.is_relative_to(root.resolve())
             for root in _SAFE_ROOTS
-        )
+        ):
+            return True
+        desktop = _get_desktop().resolve()
+        return resolved == desktop or resolved.is_relative_to(desktop)
     except Exception:
         return False
 
 def _get_desktop() -> Path:
-    if _OS == "Linux":
-        xdg = os.environ.get("XDG_DESKTOP_DIR", "")
-        if xdg and Path(xdg).exists():
-            return Path(xdg)
-    return Path.home() / "Desktop"
+    return desktop_dir()
 
 def _get_downloads() -> Path:
     if _OS == "Linux":
@@ -480,6 +487,30 @@ def find_files(name: str = "", extension: str = "",
             if len(results) >= max_results:
                 break
 
+        if not results and str(path or "").strip().lower() in ("", "desktop", "home"):
+            extra_roots = [
+                _BASE_DIR / "reports",
+                _BASE_DIR / "memory" / "tasks",
+                _get_documents(),
+                _get_downloads(),
+            ]
+            for extra in extra_roots:
+                if not extra.exists():
+                    continue
+                for item in extra.rglob("*"):
+                    if not item.is_file():
+                        continue
+                    if extension and item.suffix.lower() != extension.lower():
+                        continue
+                    if name and name.lower() not in item.name.lower():
+                        continue
+                    size = _format_size(item.stat().st_size)
+                    results.append(f"📄 {item.name} ({size}) — {item.parent} [{item}]")
+                    if len(results) >= max_results:
+                        break
+                if len(results) >= max_results:
+                    break
+
         if not results:
             query = name or extension or "files"
             return f"No {query} found in {search_path.name}/"
@@ -724,7 +755,11 @@ def file_controller(
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────
 TOOL = {
     "name": "file_controller",
-    "description": "Manages files and folders: list, create, delete, move, copy, rename, read, write, find, disk usage.",
+    "description": (
+        "Manages files and folders: list, create, delete, move, copy, rename, "
+        "read, write, find, disk usage. Use the 'desktop' shortcut for the "
+        "user's actual Desktop, including redirected Windows/OneDrive locations."
+    ),
     "parameters": {
         "type": "OBJECT",
         "properties": {

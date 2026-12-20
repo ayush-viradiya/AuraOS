@@ -155,15 +155,22 @@ class ActionRegistry:
 
     # -- called by main.py from _execute_tool --
     def run(self, name: str, parameters: dict, ctx: dict | None = None) -> str:
+        from core import outcome
+
         rec = self._actions.get(name)
         if rec is None or not rec.valid:
-            return f"Action '{name}' is not available."
+            return outcome.failed(name, "this action is not available")
         try:
-            return _call_handler(rec.handler, parameters, ctx or {}) or "Done."
+            result = _call_handler(rec.handler, parameters, ctx or {})
+            return outcome.normalize_result(name, result)
         except Exception as e:
             self._logger(f"Action '{name}' crashed during run(): {e}")
             traceback.print_exc()
-            return f"Tool '{name}' failed: {e}"
+            return outcome.unverified(
+                name,
+                f"the handler raised {type(e).__name__}; completion could not "
+                f"be confirmed: {e}",
+            )
 
 
 def _call_handler(fn: Callable, parameters: dict, ctx: dict) -> str:

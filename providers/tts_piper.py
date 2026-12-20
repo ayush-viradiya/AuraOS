@@ -224,9 +224,8 @@ def download(voice: str, log=None) -> Path:
     if log:
         log(f"SYS: downloading the {voice} voice (about 60 MB, once)")
     t0 = time.monotonic()
-    partial = _VOICE_DIR / ".partial"
-    shutil.rmtree(partial, ignore_errors=True)
-    partial.mkdir(parents=True, exist_ok=True)
+    import tempfile
+    partial = Path(tempfile.mkdtemp(dir=_VOICE_DIR, prefix=".partial-"))
     try:
         try:
             download_voice(voice, partial)

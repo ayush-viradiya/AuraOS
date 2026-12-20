@@ -178,6 +178,22 @@ def ask(action: str, question: str, /, **facts: Any) -> str:
     )
 
 
+def normalize_result(action: str, result: Any) -> str:
+    """Keep an empty or non-text handler response from looking successful."""
+    if isinstance(result, str) and result.strip():
+        return result
+    result_type = type(result).__name__
+    detail = (
+        "the tool returned no result"
+        if result is None or (isinstance(result, str) and not result.strip())
+        else f"the tool returned no usable text result ({result_type})"
+    )
+    return unverified(
+        action,
+        f"{detail}; completion could not be confirmed",
+    )
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 #  Content this machine did not write
 # ─────────────────────────────────────────────────────────────────────────────

@@ -227,6 +227,10 @@ _LIVE_FALLBACK = "models/gemini-3.1-flash-live-preview"
 _LIVE_SLOTS = threading.BoundedSemaphore(3)
 _LIVE_SLOT_WAIT = 3.0
 
+
+class VisionCapabilityError(RuntimeError):
+    """The configured side-call provider is not verified for image inputs."""
+
 _ONE_SHOT_SYSTEM = (
     "You are a data-processing function, not an assistant and not in a "
     "conversation. There is no person listening to you. Produce exactly the "
@@ -295,7 +299,15 @@ def usable_rungs(ladder) -> list:
     with _cool_lock:
         passing = sorted((m for m in ladder if m not in _gone),
                          key=lambda m: _cooldown.get(m, 0.0))
-    return passing or ladder
+    # When every rung is cooling down, probe only the single soonest-to-recover rung
+    # instead of burning round trips across the whole exhausted ladder.
+    return passing[:1] if passing else ladder[:1]
+
+
+def tier_ready(tier: str = FAST) -> bool:
+    """True when at least one non-retired model on `tier`'s ladder is not in cooldown."""
+    ladder = _LADDERS.get(tier, _LADDERS[FAST])
+    return any((m not in _gone and not _cooling(m)) for m in ladder)
 
 
 def is_key_error(err: str) -> bool:
@@ -382,8 +394,8 @@ def api_key(refresh: bool = False) -> str:
         if _cached_key is not None and not refresh:
             return _cached_key
         try:
-            data = json.loads(_KEY_FILE.read_text(encoding="utf-8"))
-            new_key = str(data.get("gemini_api_key") or "")
+            from memory.config_manager import get_gemini_key
+            new_key = get_gemini_key() or ""
         except Exception:
             new_key = ""
         if _cached_key is not None and new_key != _cached_key:
@@ -426,10 +438,10 @@ def _live_model() -> str:
 
 
 def _to_live_parts(contents) -> list:
-    """REST `contents` -> Live `parts`. Accepts a bare string, a list of
-    strings, and the SDK's Part objects (which is how every image is passed
-    here), because those are the three shapes the call sites actually use."""
+    """Convert strings and multimodal parts to the installed Live SDK schema."""
     import base64
+    from google.genai import types
+    from core.image_payload import image_payload
 
     items = contents if isinstance(contents, (list, tuple)) else [contents]
     parts = []
@@ -437,10 +449,17 @@ def _to_live_parts(contents) -> list:
         if isinstance(item, str):
             parts.append({"text": item})
             continue
+        image = image_payload(item)
+        if image is not None:
+            data, mime = image
+            parts.append(types.Part.from_bytes(data=data, mime_type=mime))
+            continue
         blob = getattr(item, "inline_data", None)
         if blob is not None:
             data = getattr(blob, "data", None)
             mime = getattr(blob, "mime_type", None) or "application/octet-stream"
+            if mime.startswith("image/"):
+                raise ValueError("image part could not be encoded for Gemini Live")
             if isinstance(data, bytes):
                 data = base64.b64encode(data).decode("ascii")
             parts.append({"inline_data": {"mime_type": mime, "data": data}})
@@ -452,6 +471,33 @@ def _to_live_parts(contents) -> list:
         if isinstance(item, dict):
             parts.append(item)
     return parts
+
+
+def _prepare_image_inputs(contents):
+    """Normalize image inputs once so every model rung receives actual bytes."""
+    from google.genai import types
+    from core.image_payload import image_payload
+
+    is_sequence = isinstance(contents, (list, tuple))
+    items = list(contents) if is_sequence else [contents]
+    normalized = []
+    has_image = False
+    for item in items:
+        image = image_payload(item)
+        if image is None:
+            normalized.append(item)
+            continue
+        data, mime = image
+        normalized.append(types.Part.from_bytes(data=data, mime_type=mime))
+        has_image = True
+    return (normalized if is_sequence else normalized[0]), has_image
+
+
+def _has_image_input(contents) -> bool:
+    from core.image_payload import image_payload
+
+    items = contents if isinstance(contents, (list, tuple)) else [contents]
+    return any(image_payload(item) is not None for item in items)
 
 
 def _carries_recording(contents) -> bool:
@@ -567,9 +613,16 @@ def _live_call(contents, config, timeout_ms: int, key: str):
         system = getattr(config, "system_instruction", None) or \
             (config.get("system_instruction") if isinstance(config, dict) else "") or ""
 
+    has_image = _has_image_input(contents)
     parts = _to_live_parts(contents)
     if not parts:
         return None
+    if has_image and not any(
+        str(getattr(getattr(part, "inline_data", None), "mime_type", "") or "")
+        .startswith("image/")
+        for part in parts
+    ):
+        raise RuntimeError("image input was not included in the Gemini Live request")
 
     if not _LIVE_SLOTS.acquire(timeout=_LIVE_SLOT_WAIT):
         # Every slot is busy. Do not wait it out: falling to REST costs less
@@ -701,7 +754,30 @@ def _provider_call(model: str, contents, config, timeout_ms: int):
         raise RuntimeError(f"404 not configured: {', '.join(missing)}")
 
     llm = registry.build(pid, cfg)
+    has_image = _has_image_input(contents)
+    if has_image:
+        verify_vision = getattr(llm, "ensure_vision_known", None)
+        vision = (
+            bool(verify_vision()) if callable(verify_vision)
+            else bool(getattr(llm, "caps", {}).get("vision"))
+        )
+        if not vision:
+            provider_model = getattr(llm, "model", "configured model")
+            raise VisionCapabilityError(
+                f"image input is not supported or verified for provider {pid} "
+                f"model {provider_model}; choose and test a vision-capable model"
+            )
     messages, temperature = _to_openai_messages(contents, config)
+    if has_image and not any(
+        part.get("type") == "image_url"
+        and str((part.get("image_url") or {}).get("url") or "").startswith("data:image/")
+        for message in messages
+        for part in (
+            message.get("content")
+            if isinstance(message.get("content"), list) else []
+        )
+    ):
+        raise RuntimeError("image input was not included in the provider request")
     text_out, _calls = llm.complete(
         messages, tools=None,
         timeout=max(MIN_TIMEOUT_MS, int(timeout_ms)) / 1000.0,
@@ -722,6 +798,8 @@ def call(contents, tier: str = FAST, config=None,
     a silent None during a session nobody can debug is how the original problem
     stayed hidden.
     """
+    contents, has_image = _prepare_image_inputs(contents)
+
     # `tier` is normally FAST or SMART. Anything else is taken to be an explicit
     # model name — screen_agent lets the user pick one in its settings — and it
     # is tried first, with the reasoning ladder behind it. So a user's choice is
@@ -773,6 +851,7 @@ def call(contents, tier: str = FAST, config=None,
     cl = None
     tried = usable_rungs(ladder)
     key_refused = False
+    vision_error = None
     for model in tried:
         if key_refused and not model.startswith(PROVIDER_PREFIX):
             continue                     # same key, same answer — a provider does not use it
@@ -786,12 +865,16 @@ def call(contents, tier: str = FAST, config=None,
                 return _provider_call(model, contents, config, timeout_ms)
             if cl is None:
                 cl = client(timeout_ms=timeout_ms, key=resolved_key)
+            if has_image and not _has_image_input(contents):
+                raise RuntimeError(f"image input was not included in the {model} request")
             kwargs = {"model": model, "contents": contents}
             if config is not None:
                 kwargs["config"] = config
             return cl.models.generate_content(**kwargs)
         except Exception as e:
             msg = str(e)
+            if isinstance(e, VisionCapabilityError):
+                vision_error = e
             if is_key_error(msg) and not model.startswith(PROVIDER_PREFIX):
                 key_refused = True
                 print(f"[Gemini] the API key was refused — {msg[:120]}")
@@ -806,8 +889,15 @@ def call(contents, tier: str = FAST, config=None,
                 _cool(model, _UNAVAILABLE_SECONDS)
                 print(f"[Gemini] {model}: not answering — resting it for "
                       f"{_UNAVAILABLE_SECONDS // 60} minutes")
+            elif model.startswith(PROVIDER_PREFIX) and (
+                "10061" in msg or "connection refused" in msg.lower() or "connecterror" in type(e).__name__.lower()
+            ):
+                _cool(model, 120)
+                print(f"[Gemini] {model}: endpoint unreachable — resting it for 2 minutes")
             else:
                 print(f"[Gemini] {model}: {type(e).__name__}: {msg[:140]}")
+    if vision_error is not None:
+        raise vision_error
     return None
 
 

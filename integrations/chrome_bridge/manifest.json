@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "JARVIS Chrome Bridge",
+  "version": "1.0.0",
+  "description": "Lists and manages Chrome tabs only when JARVIS is running.",
+  "permissions": [
+    "tabs",
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "service_worker.js"
+  }
+}

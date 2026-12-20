@@ -5,6 +5,8 @@ import re
 import time
 from pathlib import Path
 
+from core.user_paths import desktop_dir
+
 
 def get_base_dir():
     if getattr(sys, "frozen", False):
@@ -13,7 +15,7 @@ def get_base_dir():
 
 BASE_DIR           = get_base_dir()
 API_CONFIG_PATH    = BASE_DIR / "config" / "api_keys.json"
-DESKTOP            = Path.home() / "Desktop"
+DESKTOP            = desktop_dir()
 MAX_BUILD_ATTEMPTS = 3
 # Model choice lives in core/gemini.py, and so does the timeout and the
 # fallback ladder. Writing a model name here is what left this file hanging
@@ -22,8 +24,8 @@ from core import gemini
 
 
 def _get_api_key() -> str:
-    with open(API_CONFIG_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)["gemini_api_key"]
+    from memory.config_manager import get_gemini_key
+    return get_gemini_key() or ""
 
 
 def _get_gemini(tier: str = gemini.SMART):
@@ -100,7 +102,7 @@ def _has_error(output: str) -> bool:
 def _take_screenshot() -> Path | None:
     try:
         import pyautogui
-        screenshot_path = Path.home() / "Desktop" / f"jarvis_debug_{int(time.time())}.png"
+        screenshot_path = DESKTOP / f"jarvis_debug_{int(time.time())}.png"
         screenshot = pyautogui.screenshot()
         screenshot.save(str(screenshot_path))
         print(f"[Code] 📸 Screenshot: {screenshot_path}")
@@ -223,8 +225,15 @@ def _run_file(path: Path, args: list, timeout: int) -> str:
         return f"No interpreter for {path.suffix}."
 
     try:
+        if isinstance(args, str):
+            import shlex
+            arg_list = shlex.split(args) if args.strip() else []
+        elif isinstance(args, (list, tuple)):
+            arg_list = [str(a) for a in args]
+        else:
+            arg_list = []
         result = subprocess.run(
-            interp + [str(path)] + (args or []),
+            interp + [str(path)] + arg_list,
             capture_output=True, text=True,
             encoding="utf-8", errors="replace",
             timeout=timeout, cwd=str(path.parent)

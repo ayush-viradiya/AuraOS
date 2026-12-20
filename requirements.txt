@@ -139,3 +139,11 @@ pynvml                       # system_monitor + the HUD's GPU meter (NVIDIA)
 # macOS / Linux OS actions (volume, brightness, reminders) shell out to native
 # tools (pactl / brightnessctl / osascript / systemd), so no extra Python
 # packages are needed there — nothing Windows-specific is ever pulled in.
+
+# ── Plugins from the Academy / Extended Skills ────────────────────────────────
+sgp4              # Planet Watch: satellite and ISS positions
+babel>=2.14,<3    # Planet Watch: country and language names in the user's language (CLDR)
+av>=12            # Video summarizer: reads the sound of a video file
+#
+# Optional (about 50 MB): body tracking for Push-up counter.
+#   pip install mediapipe

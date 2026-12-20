@@ -254,10 +254,22 @@ def parts_to_openai(parts: list) -> Any:
     """
     out: list[dict] = []
     texts: list[str] = []
+    from core.image_payload import image_payload
+
     for p in parts or []:
         if isinstance(p, str):
             texts.append(p)
             out.append({"type": "text", "text": p})
+            continue
+        image = image_payload(p)
+        if image is not None:
+            import base64
+            data, mime = image
+            encoded = base64.b64encode(data).decode("ascii")
+            out.append({
+                "type": "image_url",
+                "image_url": {"url": f"data:{mime};base64,{encoded}"},
+            })
             continue
         if not isinstance(p, dict):
             # An SDK Part object.

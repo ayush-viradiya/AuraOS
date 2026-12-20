@@ -6,6 +6,8 @@ import time
 import subprocess
 import shutil
 from pathlib import Path
+
+from core.user_paths import desktop_dir
 from datetime import datetime
 from urllib.parse import quote_plus
 
@@ -58,8 +60,8 @@ _YT_VIDEO_FILTER = "EgIQAQ%3D%3D"
 
 
 def _get_api_key() -> str:
-    with open(API_CONFIG_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)["gemini_api_key"]
+    from memory.config_manager import get_gemini_key
+    return get_gemini_key() or ""
 
 
 def _open_url(url: str) -> None:
@@ -118,19 +120,13 @@ def _is_valid_youtube_url(url: str) -> bool:
 
 def _ask_for_url(prompt_text: str = "YouTube video URL:") -> str | None:
     try:
-        import tkinter as tk
-        from tkinter import simpledialog
-
-        root = tk._default_root
-        if root is None:
-            root = tk.Tk()
-            root.withdraw()
-
-        url = simpledialog.askstring("J.A.R.V.I.S", prompt_text, parent=root)
-        return url.strip() if url else None
-    except Exception as e:
-        print(f"[YouTube] ⚠️ URL dialog failed: {e}")
-        return None
+        import pyperclip
+        clip = str(pyperclip.paste() or "").strip()
+        if _is_valid_youtube_url(clip):
+            return clip
+    except Exception:
+        pass
+    return None
 
 
 def _get_transcript(video_id: str) -> str | None:
@@ -196,7 +192,7 @@ def _summarize_with_gemini(transcript: str, video_url: str) -> str:
 def _save_summary(content: str, video_url: str) -> str:
     ts       = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"youtube_summary_{ts}.txt"
-    desktop  = Path.home() / "Desktop"
+    desktop  = desktop_dir()
     desktop.mkdir(parents=True, exist_ok=True)
     filepath = desktop / filename
 
@@ -255,7 +251,33 @@ def _scrape_video_info(video_id: str) -> dict:
         return {}
 
 
-def _scrape_trending(region: str = "TR", max_results: int = 8) -> list[dict]:
+_LAST_YOUTUBE_URL = ""
+
+
+def _resolve_youtube_url(parameters: dict) -> str | None:
+    """Find a YouTube URL from parameters, open browser tabs, recent play, clipboard, or query."""
+    url = str((parameters or {}).get("url") or "").strip()
+    if url and _is_valid_youtube_url(url):
+        return url
+    try:
+        from core.openpages import open_addresses
+        for addr in open_addresses(limit=3, budget_s=1.2, may_copy=False):
+            if _is_valid_youtube_url(addr):
+                return addr
+    except Exception:
+        pass
+    if _LAST_YOUTUBE_URL and _is_valid_youtube_url(_LAST_YOUTUBE_URL):
+        return _LAST_YOUTUBE_URL
+    clip = _ask_for_url("Please paste the YouTube video URL:")
+    if clip and _is_valid_youtube_url(clip):
+        return clip
+    query = str((parameters or {}).get("query") or "").strip()
+    if query:
+        return _scrape_first_video_url(query)
+    return None
+
+
+def _scrape_trending(region: str = "IN", max_results: int = 8) -> list[dict]:
     if not _REQUESTS_OK:
         return []
     url = f"https://www.youtube.com/feed/trending?gl={region.upper()}"
@@ -294,6 +316,8 @@ def _handle_play(parameters: dict, player) -> str:
     video_url = _scrape_first_video_url(query)
 
     if video_url:
+        global _LAST_YOUTUBE_URL
+        _LAST_YOUTUBE_URL = video_url
         print(f"[YouTube] ▶️ Opening: {video_url}")
         _open_url(video_url)
         return f"Playing: {query}"
@@ -309,12 +333,9 @@ def _handle_play(parameters: dict, player) -> str:
 
 
 def _handle_summarize(parameters: dict, player, speak) -> str:
-    if not _TRANSCRIPT_OK:
-        return "youtube-transcript-api is not installed. Run: pip install youtube-transcript-api"
-
-    url = _ask_for_url("Please paste the YouTube video URL:")
+    url = _resolve_youtube_url(parameters)
     if not url:
-        return "No URL provided, sir. Summary cancelled."
+        return "No YouTube URL found in the request, active browser tab, or clipboard, sir."
     if not _is_valid_youtube_url(url):
         return "That doesn't appear to be a valid YouTube URL, sir."
 
@@ -327,17 +348,27 @@ def _handle_summarize(parameters: dict, player, speak) -> str:
     if speak:
         speak("Fetching the transcript now, sir. One moment.")
 
-    transcript = _get_transcript(video_id)
+    transcript = _get_transcript(video_id) if _TRANSCRIPT_OK else None
     if not transcript:
-        return "I couldn't retrieve a transcript for that video, sir."
+        info = _scrape_video_info(video_id)
+        if info:
+            details = ", ".join(
+                f"{k}: {info[k]}" for k in ("title", "channel", "duration", "views") if k in info
+            )
+            return f"Transcript captions were unavailable for that video. Video details — {details}."
+        return "I couldn't retrieve a transcript or details for that video, sir."
 
     if speak:
         speak("Transcript retrieved. Generating summary now.")
 
     try:
         summary = _summarize_with_gemini(transcript, url)
-    except Exception as e:
-        return f"Summary generation failed, sir: {e}"
+    except Exception:
+        # Extractive fallback when Gemini is unavailable / out of quota
+        info = _scrape_video_info(video_id)
+        header = f"{info.get('title', 'YouTube Video')} ({info.get('channel', 'Unknown')})\n" if info else ""
+        excerpt = " ".join(transcript.split())[:700]
+        summary = f"{header}Transcript excerpt (AI summary unavailable right now):\n{excerpt}..."
 
     if speak:
         speak(summary)
@@ -350,9 +381,7 @@ def _handle_summarize(parameters: dict, player, speak) -> str:
 
 
 def _handle_get_info(parameters: dict, player, speak) -> str:
-    url = parameters.get("url", "").strip()
-    if not url:
-        url = _ask_for_url("Please paste the YouTube video URL:")
+    url = _resolve_youtube_url(parameters)
     if not url or not _is_valid_youtube_url(url):
         return "Please provide a valid YouTube URL, sir."
 
@@ -381,7 +410,7 @@ def _handle_get_info(parameters: dict, player, speak) -> str:
 
 
 def _handle_trending(parameters: dict, player, speak) -> str:
-    region = parameters.get("region", "TR").upper()
+    region = parameters.get("region", "IN").upper()
 
     if player:
         player.write_log(f"[YouTube] Trending: {region}")

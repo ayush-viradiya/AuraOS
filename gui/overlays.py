@@ -40,7 +40,7 @@ from gui.theme import (
     qcol,
 )
 
-from gui.style import hud_font
+from gui.style import hud_font, scroll_css
 
 
 class SetupOverlay(QWidget):
@@ -53,7 +53,7 @@ class SetupOverlay(QWidget):
             SetupOverlay {{
                 background: rgba(0, 6, 10, 245);
                 border: 1px solid {C.BORDER_B};
-                border-radius: 6px;
+                border-radius: 0px;
             }}
         """)
 
@@ -296,7 +296,7 @@ class CustomizeOverlay(QWidget):
             CustomizeOverlay {{
                 background: rgba(0, 6, 10, 245);
                 border: 1px solid {C.BORDER_B};
-                border-radius: 6px;
+                border-radius: 0px;
             }}
         """)
         lay = QVBoxLayout(self)
@@ -512,7 +512,7 @@ class PluginManagerOverlay(QWidget):
             PluginManagerOverlay {{
                 background: rgba(0, 6, 10, 245);
                 border: 1px solid {C.BORDER_B};
-                border-radius: 6px;
+                border-radius: 0px;
             }}
         """)
         self.setFixedWidth(self._OW)
@@ -535,8 +535,26 @@ class PluginManagerOverlay(QWidget):
             empty.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
             lay.addWidget(empty)
 
+        # The rows scroll: thirty plugins must not make the panel taller than
+        # the window (the window fits the panel to itself - _fit_popup).
+        rows = QWidget()
+        rows.setStyleSheet("background: transparent;")
+        rl = QVBoxLayout(rows)
+        rl.setContentsMargins(0, 0, 8, 0)
+        rl.setSpacing(6)
         for p in plugins:
-            lay.addLayout(self._build_row(p))
+            rl.addLayout(self._build_row(p))
+        rl.addStretch()
+        sc = QScrollArea()
+        sc.setWidget(rows)
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.Shape.NoFrame)
+        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        sc.setStyleSheet("QScrollArea { background: transparent; border: none; }" + scroll_css())
+        sc.viewport().setStyleSheet("background: transparent;")
+        sc.setMinimumHeight(min(len(plugins), 4) * 30)
+        self._rows_h = len(plugins) * 30
+        lay.addWidget(sc, 1)
 
         lay.addSpacing(4)
         close_btn = QPushButton("CLOSE")
@@ -554,6 +572,10 @@ class PluginManagerOverlay(QWidget):
         lay.addWidget(close_btn)
         self.adjustSize()
 
+    def sizeHint(self):
+        from PyQt6.QtCore import QSize
+        return QSize(self._OW, 16 + 40 + getattr(self, "_rows_h", 30) + 50 + 16)
+
     def _build_row(self, p: dict) -> QHBoxLayout:
         row = QHBoxLayout(); row.setSpacing(6)
 
@@ -568,7 +590,17 @@ class PluginManagerOverlay(QWidget):
         btn = QPushButton()
         btn.setFixedSize(72, 24)
         btn.setFont(hud_font(7, QFont.Weight.Bold))
-        if not p["valid"]:
+        if p.get("builtin"):
+            btn.setText("BUILT IN")
+            btn.setEnabled(False)
+            lbl.setText(p["name"])
+            btn.setStyleSheet(f"""
+                QPushButton {{
+                    background: transparent; color: {C.PRI};
+                    border: 1px solid {C.BORDER_A}; border-radius: 3px;
+                }}
+            """)
+        elif not p["valid"]:
             btn.setText("BROKEN")
             btn.setEnabled(False)
             btn.setStyleSheet(f"""
@@ -653,7 +685,7 @@ class ConfirmBanner(_HudOverlay):
             ConfirmBanner {{
                 background: rgba(14, 3, 0, 250);
                 border: 1px solid {C.ACC};
-                border-radius: 6px;
+                border-radius: 0px;
             }}
         """)
         self.setFixedWidth(self._OW)
@@ -751,7 +783,7 @@ class AudioDeviceOverlay(_HudOverlay):
             AudioDeviceOverlay {{
                 background: rgba(0, 6, 10, 245);
                 border: 1px solid {C.BORDER_B};
-                border-radius: 6px;
+                border-radius: 0px;
             }}
         """)
         self.setFixedWidth(self._OW)
@@ -1090,7 +1122,7 @@ class MemoryOverlay(_HudOverlay):
             MemoryOverlay {{
                 background: rgba(0, 6, 10, 246);
                 border: 1px solid {C.BORDER_B};
-                border-radius: 6px;
+                border-radius: 0px;
             }}
         """)
         self.setFixedWidth(self._OW)
@@ -1311,7 +1343,7 @@ class ClipboardPanel(QWidget):
             ClipboardPanel {{
                 background: rgba(0, 8, 14, 248);
                 border: 1px solid {C.BORDER_B};
-                border-radius: 6px;
+                border-radius: 0px;
             }}
         """)
         self.setFixedWidth(self._W)
@@ -1405,7 +1437,7 @@ class PluginSettingsOverlay(QWidget):
             PluginSettingsOverlay {{
                 background: rgba(0, 6, 10, 245);
                 border: 1px solid {C.BORDER_B};
-                border-radius: 6px;
+                border-radius: 0px;
             }}
         """)
         self._sections = sections or []
@@ -1903,3 +1935,161 @@ class RemoteKeyOverlay(QWidget):
         self.closed.emit()
 
 
+class SecurityAlertOverlay(QWidget):
+    acknowledged = pyqtSignal(str)
+
+    def __init__(self, event: dict, parent=None):
+        super().__init__(parent)
+        self.event = dict(event)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        risk = int(event.get("risk") or 0)
+        color = C.RED if risk >= 3 else C.ACC2 if risk >= 2 else C.PRI
+        self.setFixedSize(520, 330)
+        self.setStyleSheet(
+            f"SecurityAlertOverlay {{background: rgba(0,8,12,248);"
+            f"border: 2px solid {color}; border-radius: 8px;}}"
+        )
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 18, 24, 18)
+        title = QLabel("JARVIS SECURITY ALERT")
+        title.setFont(hud_font(15, QFont.Weight.Bold))
+        title.setStyleSheet(f"color: {color};")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(title)
+        layout.addSpacing(8)
+        rows = [
+            ("Event", event.get("name") or event.get("event_type") or "Security event"),
+            ("Time", event.get("timestamp") or "Unknown"),
+            ("Severity", event.get("severity") or f"Risk {risk}"),
+            ("Confidence", event.get("confidence") or "Unknown"),
+            ("Source", event.get("source") or "Unknown"),
+            ("Away Mode", event.get("away_mode_state") or "unknown"),
+            ("Telegram", event.get("notification_status") or "not_requested"),
+        ]
+        for label, value in rows:
+            row = QLabel(f"<b>{label}:</b> {value}")
+            row.setWordWrap(True)
+            row.setFont(hud_font(9))
+            row.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+            layout.addWidget(row)
+        details = QLabel(str(event.get("details") or "").strip())
+        details.setWordWrap(True)
+        details.setFont(hud_font(9))
+        details.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
+        layout.addWidget(details)
+        layout.addStretch(1)
+        ack = QPushButton("ACKNOWLEDGE")
+        ack.setFixedHeight(34)
+        ack.setFont(hud_font(9, QFont.Weight.Bold))
+        ack.setStyleSheet(
+            f"QPushButton {{color:{C.BG}; background:{color}; border:none;"
+            "border-radius:4px;} QPushButton:hover {opacity:0.85;}"
+        )
+        ack.clicked.connect(lambda: self.acknowledged.emit(str(event.get("event_id") or "")))
+        ack.clicked.connect(self.close)
+        layout.addWidget(ack)
+
+
+class SecurityCenterOverlay(QFrame):
+    action_requested = pyqtSignal(str)
+
+    def __init__(self, get_status=None, parent=None):
+        super().__init__(parent)
+        self.get_status = get_status
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setFixedSize(720, 590)
+        self.setStyleSheet(
+            f"SecurityCenterOverlay {{background: rgba(0,8,12,248);"
+            f"border: 1px solid {C.BORDER_B}; border-radius: 8px;}}"
+        )
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 16, 20, 16)
+        title = QLabel("JARVIS SECURITY CENTER")
+        title.setFont(hud_font(15, QFont.Weight.Bold))
+        title.setStyleSheet(f"color:{C.PRI};")
+        layout.addWidget(title)
+        self.status = QTextEdit()
+        self.status.setReadOnly(True)
+        self.status.setFont(hud_font(9))
+        self.status.setStyleSheet(
+            f"QTextEdit {{background:#000b10;color:{C.TEXT};"
+            f"border:1px solid {C.BORDER};padding:10px;}}"
+        )
+        layout.addWidget(self.status, stretch=1)
+        buttons = [
+            ("ACTIVATE AWAY MODE", "activate"),
+            ("DEACTIVATE AWAY MODE", "deactivate"),
+            ("RUN DIAGNOSTICS", "diagnostics"),
+            ("TEST GUI ALERT", "test_gui"),
+            ("TEST TELEGRAM ALERT", "test_telegram"),
+            ("TEST INPUT MONITOR", "test_input"),
+            ("VIEW RECENT EVENTS", "history"),
+        ]
+        grid = QFrame()
+        row = QHBoxLayout(grid)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        for label, action in buttons:
+            button = QPushButton(label)
+            button.setMinimumHeight(34)
+            button.setFont(hud_font(8, QFont.Weight.Bold))
+            button.clicked.connect(lambda _=False, a=action: self.action_requested.emit(a))
+            row.addWidget(button)
+        layout.addWidget(grid)
+        close = QPushButton("CLOSE")
+        close.setFixedHeight(32)
+        close.clicked.connect(self.close)
+        layout.addWidget(close)
+        self.refresh()
+
+    def refresh(self) -> None:
+        if not callable(self.get_status):
+            self.status.setPlainText("Security status is unavailable.")
+            return
+        try:
+            data = self.get_status()
+            lines = [
+                f"Away Mode: {data.get('away_mode', 'unknown').upper()}",
+                f"Monitoring worker: {data.get('monitoring_worker', 'unknown').upper()}",
+                f"Monitoring health: {data.get('monitoring_health', 'unknown').upper()}",
+                f"Last heartbeat: {data.get('last_heartbeat', 'none')}",
+                f"Event processing: {data.get('event_processing', 'unknown').upper()}",
+                f"Security decision engine: {data.get('security_decision', 'unknown').upper()}",
+                f"GUI alert channel: {data.get('gui_alert_channel', 'unverified').upper()}",
+                f"Telegram channel: {data.get('telegram_channel', 'unverified').upper()}",
+                f"Last Telegram delivery: {data.get('last_telegram_delivery', 'none')}",
+                f"Last error: {data.get('last_error', 'none')}",
+                f"Event count: {data.get('event_count', 0)}",
+                f"Unresolved alerts: {data.get('unresolved_alerts', 0)}",
+                "",
+                "MODULE HEALTH",
+            ]
+            for name, value in (data.get("modules") or {}).items():
+                lines.append(f"- {name}: {str(value).upper()}")
+            self.status.setPlainText("\n".join(lines))
+        except Exception as e:
+            self.status.setPlainText(f"Could not read security status: {type(e).__name__}: {e}")
+
+
+# ── Mark 58: every pop-up wears the HUD frame (gui/widgets.FrameDecor) ───────
+from gui.widgets import FrameDecor as _FrameDecor  # noqa: E402
+
+
+def _framed(cls):
+    """Give every new instance of `cls` the HUD frame, after its own setup."""
+    original = cls.__init__
+
+    def __init__(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        try:
+            _FrameDecor(self)
+        except Exception as e:                         # cosmetic: never fatal
+            print(f"[HUD] frame not added to {cls.__name__}: {e}")
+    __init__.__wrapped__ = original
+    cls.__init__ = __init__
+    return cls
+
+
+for _cls in (SetupOverlay, CustomizeOverlay, PluginManagerOverlay, ConfirmBanner,
+             AudioDeviceOverlay, MemoryOverlay, PluginSettingsOverlay, RemoteKeyOverlay):
+    _framed(_cls)

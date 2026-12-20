@@ -1,16 +1,21 @@
 #web_search.py
 import json
+import re
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
+
+import requests
 
 # ── Gemini grounding quota circuit breaker ────────────────────────────────────
 # The google_search grounding tool has its own small quota, separate from plain
 # generation.  Once it is spent every call returns 429 — so retrying it at the
 # top of every search only adds a dead round-trip before the DDG fallback runs.
 # After a quota error, skip Gemini entirely for a cooldown period.
-_QUOTA_COOLDOWN_SEC  = 900          # 15 minutes
+_QUOTA_COOLDOWN_SEC  = 300          # 5 minutes (matches core.gemini cooldown)
 _quota_blocked_until = 0.0
 _quota_lock          = threading.Lock()
 
@@ -24,14 +29,18 @@ def _note_gemini_error(exc: Exception) -> None:
     """Trip the breaker when the error is a quota / rate-limit rejection."""
     global _quota_blocked_until
     msg = str(exc)
-    if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
+    if (
+        "429" in msg
+        or "RESOURCE_EXHAUSTED" in msg
+        or "every Gemini model on the ladder failed" in msg
+    ):
         with _quota_lock:
             already = time.monotonic() < _quota_blocked_until
             _quota_blocked_until = time.monotonic() + _QUOTA_COOLDOWN_SEC
         if not already:
             print(
                 "[WebSearch] Gemini grounding quota exhausted — skipping it for "
-                f"{_QUOTA_COOLDOWN_SEC // 60} min and serving results from DDG."
+                f"{_QUOTA_COOLDOWN_SEC // 60} min and serving results from DDG/RSS."
             )
 
 
@@ -74,20 +83,33 @@ API_CONFIG_PATH = BASE_DIR / "config" / "api_keys.json"
 
 
 def _get_api_key() -> str:
-    with open(API_CONFIG_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)["gemini_api_key"]
+    from memory.config_manager import get_gemini_key
+    return get_gemini_key() or ""
 
 
 def _gemini_search(query: str) -> str:
+    text, _sources = _gemini_search_with_sources(query)
+    return text
+
+
+def _gemini_search_with_sources(query: str) -> tuple[str, list[dict]]:
     if not _gemini_available():
         raise _QuotaCooldown("Gemini grounding is in quota cooldown")
 
     from core import gemini
 
+    today = datetime.now().strftime("%Y-%m-%d")
+    grounded_query = (
+        f"As of {today}, answer this live/current web query with the latest available "
+        f"information. Prefer current official and reputable sources, and state the "
+        f"publication or update date when known. Do not use old results as if they "
+        f"are current.\n\nQuery: {query}"
+    )
+
     # Grounded search reads a live page, so it gets a longer deadline than the
     # default — but it still HAS one, and it still walks the fallback ladder.
     try:
-        response = gemini.call(query, tier=gemini.SEARCH,
+        response = gemini.call(grounded_query, tier=gemini.SEARCH,
                                config={"tools": [{"google_search": {}}]},
                                timeout_ms=30_000)
         if response is None:
@@ -104,7 +126,22 @@ def _gemini_search(query: str) -> str:
     text = text.strip()
     if not text:
         raise ValueError("Gemini returned an empty response.")
-    return text
+
+    sources: list[dict] = []
+    try:
+        metadata = getattr(response.candidates[0], "grounding_metadata", None)
+        chunks = getattr(metadata, "grounding_chunks", None) or []
+        for chunk in chunks:
+            web = getattr(chunk, "web", None)
+            if web is None:
+                continue
+            uri = str(getattr(web, "uri", "") or "").strip()
+            title = str(getattr(web, "title", "") or "").strip()
+            if uri:
+                sources.append({"title": title or uri, "url": uri})
+    except Exception:
+        sources = []
+    return text, sources
 
 
 def _get_ddgs():
@@ -127,42 +164,131 @@ def _get_ddgs():
         return DDGS
 
 
+_NOISE_WORDS_RE = re.compile(
+    r"\b(latest|recent|recently|current|today|news|headlines|update|updated)\b|\b\d{4}-\d{2}-\d{2}\b",
+    re.IGNORECASE,
+)
+_HONORIFIC_RE = re.compile(r"\b(Dr|Mr|Mrs|Ms|Prof)\.\s*", re.IGNORECASE)
+
+
+def _relax_queries(query: str) -> list[str]:
+    """Build progressively broader search queries when strict phrasing yields 0 hits."""
+    raw = " ".join(str(query or "").split()).strip()
+    if not raw:
+        return []
+    candidates: list[str] = [raw]
+    unquoted = " ".join(raw.replace('"', "").replace("'", "").split()).strip()
+    if unquoted:
+        candidates.append(unquoted)
+        stripped_noise = " ".join(_NOISE_WORDS_RE.sub(" ", unquoted).split()).strip()
+        if stripped_noise and len(stripped_noise) >= 3:
+            candidates.append(stripped_noise)
+        no_honorific = " ".join(_HONORIFIC_RE.sub("", stripped_noise or unquoted).split()).strip()
+        if no_honorific and len(no_honorific) >= 3:
+            candidates.append(no_honorific)
+
+    seen: set[str] = set()
+    out: list[str] = []
+    for c in candidates:
+        key = c.lower()
+        if key and key not in seen:
+            seen.add(key)
+            out.append(c)
+    return out
+
+
+def _google_news_rss(query: str, max_results: int = 8) -> list[dict]:
+    """Fetch recent news articles via Google News RSS (no API key required)."""
+    import xml.etree.ElementTree as ET
+
+    clean_q = " ".join(_NOISE_WORDS_RE.sub(" ", str(query or "").replace('"', "").replace("'", "")).split()).strip()
+    clean_q = " ".join(_HONORIFIC_RE.sub("", clean_q).split()).strip() or str(query or "").strip()
+    if not clean_q:
+        return []
+    try:
+        resp = requests.get(
+            "https://news.google.com/rss/search",
+            params={"q": clean_q, "hl": "en", "gl": "IN", "ceid": "IN:en"},
+            headers={"User-Agent": "Mark-LVII/2.0 (local personal assistant)"},
+            timeout=(2.0, 4.0),
+        )
+        resp.raise_for_status()
+        root = ET.fromstring(resp.text)
+        results: list[dict] = []
+        for item in root.findall(".//item")[:max_results]:
+            title = (item.findtext("title") or "").strip()
+            link = (item.findtext("link") or "").strip()
+            pub_date = (item.findtext("pubDate") or "").strip()
+            src_el = item.find("source")
+            source = (src_el.text or "").strip() if src_el is not None and src_el.text else ""
+            if not title:
+                continue
+            snippet_parts = []
+            if pub_date:
+                snippet_parts.append(f"Published: {pub_date}")
+            if source:
+                snippet_parts.append(f"Source: {source}")
+            results.append({
+                "title": title,
+                "snippet": " | ".join(snippet_parts),
+                "url": link,
+                "source": source,
+            })
+        return results
+    except Exception as e:
+        print(f"[WebSearch] ⚠️ Google News RSS failed: {e}")
+        return []
+
+
 def _ddg_search(query: str, max_results: int = 6) -> list[dict]:
     DDGS = _get_ddgs()
-    results = []
-    try:
-        with DDGS() as ddgs:
-            for r in ddgs.text(query, max_results=max_results):
-                results.append({
-                    "title":   r.get("title",  ""),
-                    "snippet": r.get("body",   ""),
-                    "url":     r.get("href",   ""),
-                })
-    except Exception as e:
-        print(f"[WebSearch] ⚠️ DDG text() failed: {e}")
-    return results
+    last_err = None
+    for q in _relax_queries(query):
+        results = []
+        try:
+            with DDGS() as ddgs:
+                for r in ddgs.text(q, max_results=max_results):
+                    results.append({
+                        "title":   r.get("title",  ""),
+                        "snippet": r.get("body",   ""),
+                        "url":     r.get("href",   ""),
+                    })
+            if results:
+                return results
+        except Exception as e:
+            last_err = e
+    if last_err is not None:
+        print(f"[WebSearch] ⚠️ DDG text() failed: {last_err}")
+    return []
 
 
 def _ddg_news(query: str, max_results: int = 8) -> list[dict]:
-    """DDG news search — returns actual articles, not website homepages."""
+    """DDG news search with query relaxation + Google News RSS + web fallback."""
     DDGS = _get_ddgs()
-    results = []
-    try:
-        with DDGS() as ddgs:
-            for r in ddgs.news(query, max_results=max_results):
-                results.append({
-                    "title":   r.get("title",  ""),
-                    "snippet": r.get("body",   ""),
-                    "url":     r.get("url",    ""),
-                    "source":  r.get("source", ""),
-                })
-    except Exception as e:
-        print(f"[WebSearch] ⚠️ DDG news() failed ({e}) — falling back to text search")
-    # Also covers the legacy-package case, where news() returns an empty list
-    # instead of raising.
-    if not results:
-        results = _ddg_search(query, max_results=max_results)
-    return results
+    last_err = None
+    for q in _relax_queries(query):
+        results = []
+        try:
+            with DDGS() as ddgs:
+                for r in ddgs.news(q, max_results=max_results):
+                    results.append({
+                        "title":   r.get("title",  ""),
+                        "snippet": r.get("body",   ""),
+                        "url":     r.get("url",    ""),
+                        "source":  r.get("source", ""),
+                    })
+            if results:
+                return results
+        except Exception as e:
+            last_err = e
+    if last_err is not None:
+        print(f"[WebSearch] ⚠️ DDG news() failed ({last_err}) — trying RSS & web search")
+
+    rss_results = _google_news_rss(query, max_results=max_results)
+    if rss_results:
+        return rss_results
+
+    return _ddg_search(query, max_results=max_results)
 
 
 def _format_ddg(query: str, results: list[dict]) -> str:
@@ -195,6 +321,218 @@ def _format_news(query: str, results: list[dict]) -> str:
             lines.append(f"   {r['url']}")
         lines.append("")
     return "\n".join(lines).strip()
+
+
+_REALTIME_RE = re.compile(
+    r"\b("
+    r"today|tonight|now|live|current|latest|newest|recent|recently|this\s+(week|month|year|morning|evening)|"
+    r"breaking|update|updated|news|headline|headlines|weather|forecast|temperature|"
+    r"price|cost|stock|share\s+price|market|score|match|fixture|election|president|"
+    r"prime\s+minister|release|launched|launch|outage|status|ranking|rankings|"
+    r"2025|2026|2027"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_REALTIME_CACHE: dict[str, tuple[float, str]] = {}
+_REALTIME_CACHE_LOCK = threading.Lock()
+_REALTIME_CACHE_SECONDS = 300
+
+
+def _is_realtime_query(query: str, mode: str = "search") -> bool:
+    if mode in ("news", "price"):
+        return True
+    return bool(_REALTIME_RE.search(str(query or "")))
+
+
+def _trusted_rank(url: str) -> int:
+    u = str(url or "").lower()
+    if "wikipedia.org" in u:
+        return 100
+    if any(d in u for d in (
+        ".gov.", ".gov/", "who.int", "un.org", "nasa.gov", "reuters.com",
+        "apnews.com", "bbc.com", "bbc.co.uk", "theguardian.com",
+    )):
+        return 90
+    return 50
+
+
+def _wikipedia_search(query: str, limit: int = 3) -> list[dict]:
+    try:
+        response = requests.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={
+                "action": "query",
+                "generator": "search",
+                "gsrsearch": query,
+                "gsrlimit": limit,
+                "prop": "extracts|info",
+                "exintro": 1,
+                "explaintext": 1,
+                "inprop": "url",
+                "format": "json",
+                "formatversion": 2,
+            },
+            headers={"User-Agent": "Mark-LVII/2.0 (local personal assistant)"},
+            timeout=(1.5, 3.0),
+        )
+        response.raise_for_status()
+        data = response.json()
+        pages = data.get("query", {}).get("pages", []) if isinstance(data, dict) else []
+        out = []
+        for page in pages:
+            title = str(page.get("title") or "").strip()
+            extract = " ".join(str(page.get("extract") or "").split())
+            url = str(page.get("fullurl") or "").strip()
+            if title:
+                out.append({
+                    "title": title,
+                    "snippet": extract[:600],
+                    "url": url,
+                })
+        return out
+    except Exception as exc:
+        print(f"[WebSearch] Wikipedia cross-check failed: {exc}")
+        return []
+
+
+def _cached_realtime(query: str) -> str:
+    key = " ".join(str(query or "").lower().split())
+    with _REALTIME_CACHE_LOCK:
+        item = _REALTIME_CACHE.get(key)
+    if item and time.monotonic() - item[0] < _REALTIME_CACHE_SECONDS:
+        return item[1]
+    return ""
+
+
+def _cache_realtime(query: str, answer: str) -> None:
+    key = " ".join(str(query or "").lower().split())
+    with _REALTIME_CACHE_LOCK:
+        _REALTIME_CACHE[key] = (time.monotonic(), answer)
+        if len(_REALTIME_CACHE) > 100:
+            oldest = sorted(_REALTIME_CACHE, key=lambda k: _REALTIME_CACHE[k][0])[:20]
+            for stale in oldest:
+                _REALTIME_CACHE.pop(stale, None)
+
+
+def _realtime_search(query: str, mode: str = "search") -> str:
+    cached = _cached_realtime(query)
+    if cached:
+        return cached
+
+    is_news_like = mode == "news" or bool(re.search(r"\b(news|headline|headlines|incident|controversy|recent)\b", query, re.I))
+
+    def gemini():
+        if not _gemini_available():
+            return ("", [])
+        try:
+            return _gemini_search_with_sources(query)
+        except Exception as exc:
+            _log_gemini_failure("Gemini live search", exc)
+            return ("", [])
+
+    def duckduckgo():
+        try:
+            if is_news_like:
+                return _ddg_news(query, max_results=6)
+            if mode == "price":
+                return _ddg_search(f"{query} price today", max_results=6)
+            return _ddg_search(query, max_results=6)
+        except Exception as exc:
+            print(f"[WebSearch] DDG live fallback failed: {exc}")
+            return []
+
+    def wikipedia():
+        return _wikipedia_search(query)
+
+    with ThreadPoolExecutor(max_workers=3, thread_name_prefix="jarvis-live-search") as pool:
+        gemini_future = pool.submit(gemini) if _gemini_available() else None
+        ddg_future = pool.submit(duckduckgo)
+        wiki_future = pool.submit(wikipedia)
+
+        if gemini_future is not None:
+            try:
+                gemini_text, gemini_sources = gemini_future.result(timeout=8.0)
+            except Exception:
+                gemini_text, gemini_sources = "", []
+        else:
+            gemini_text, gemini_sources = "", []
+        try:
+            ddg_results = ddg_future.result(timeout=6.0)
+        except Exception:
+            ddg_results = []
+        try:
+            wiki_results = wiki_future.result(timeout=3.5)
+        except Exception:
+            wiki_results = []
+
+    if not ddg_results and not gemini_text and is_news_like:
+        ddg_results = _google_news_rss(query, max_results=6)
+
+    source_rows: dict[str, dict] = {}
+    for source in gemini_sources:
+        url = str(source.get("url") or "").strip()
+        if url:
+            source_rows[url] = {
+                "title": str(source.get("title") or url),
+                "url": url,
+                "rank": _trusted_rank(url),
+            }
+    for source in wiki_results:
+        url = str(source.get("url") or "").strip()
+        if url:
+            source_rows[url] = {
+                "title": str(source.get("title") or url),
+                "url": url,
+                "snippet": str(source.get("snippet") or ""),
+                "rank": _trusted_rank(url),
+            }
+    for source in ddg_results:
+        url = str(source.get("url") or "").strip()
+        if url:
+            source_rows[url] = {
+                "title": str(source.get("title") or url),
+                "url": url,
+                "snippet": str(source.get("snippet") or ""),
+                "rank": _trusted_rank(url),
+            }
+
+    lines: list[str] = []
+    if gemini_text:
+        lines.append(gemini_text)
+    elif ddg_results:
+        lines.append("Latest matching sources:")
+        for row in ddg_results[:5]:
+            title = str(row.get("title") or "").strip()
+            snippet = str(row.get("snippet") or "").strip()
+            if title:
+                lines.append(f"- {title}: {snippet}" if snippet else f"- {title}")
+    elif wiki_results:
+        lines.append("Trusted cross-check:")
+        for row in wiki_results[:3]:
+            lines.append(f"- {row['title']}: {row['snippet']}")
+
+    if not lines:
+        return (
+            f"No recent web or news results were found for \"{query}\". "
+            "Try broadening the search terms or checking a specific source."
+        )
+
+    trusted = sorted(source_rows.values(), key=lambda r: r["rank"], reverse=True)
+    trusted = [r for r in trusted if r["url"]][:8]
+    if trusted:
+        lines.append("\nSources checked:")
+        seen_urls: set[str] = set()
+        for row in trusted:
+            url = row["url"]
+            if url in seen_urls:
+                continue
+            seen_urls.add(url)
+            lines.append(f"- {row['title']}: {url}")
+
+    answer = "\n".join(lines).strip()
+    _cache_realtime(query, answer)
+    return answer
 
 
 # ── Briefing helper ────────────────────────────────────────────────────────────
@@ -369,7 +707,55 @@ def web_search(
     print(f"[WebSearch] 🔍 mode={mode!r}  query={query!r}")
 
     try:
-        if mode == "compare" and items:
+        realtime_query = query or ", ".join(items)
+        if mode == "news" or mode == "price" or _is_realtime_query(realtime_query, mode):
+            if player is not None:
+                def _deliver_realtime():
+                    try:
+                        found_realtime = _realtime_search(realtime_query, mode)
+                        if player:
+                            player.show_content(
+                                f"LIVE — {realtime_query[:38]}",
+                                outcome.unwrap(found_realtime),
+                            )
+                            if hasattr(player, "request_say"):
+                                player.request_say(
+                                    "[REAL-TIME SEARCH RESULT]\n"
+                                    "Report this result in the user's language. Lead with the most recent "
+                                    "verifiable facts, clearly state publication dates when known so "
+                                    "older articles are not confused with today's events, and name "
+                                    "conflicting or uncertain sources. Do not call any tool.\n\n"
+                                    + outcome.untrusted("web", found_realtime)
+                                )
+                    except Exception as exc:
+                        msg = outcome.failed(
+                            "web_search",
+                            f"the live search failed: {exc}",
+                            query=realtime_query,
+                        )
+                        if player:
+                            player.show_content("LIVE SEARCH", msg)
+                            if hasattr(player, "request_say"):
+                                player.request_say(
+                                    "[REAL-TIME SEARCH FAILED]\n"
+                                    "Tell the user briefly that the latest information could "
+                                    "not be verified. Do not call any tool.\n\n" + msg
+                                )
+
+                threading.Thread(
+                    target=_deliver_realtime,
+                    daemon=True,
+                    name="jarvis-realtime-search",
+                ).start()
+                return outcome.started(
+                    "web_search",
+                    query=realtime_query,
+                    mode=mode,
+                    note="searching for the latest verified sources in the background",
+                )
+
+            found = _realtime_search(realtime_query, mode)
+        elif mode == "compare" and items:
             found = _compare(items, aspect)
         elif mode == "news":
             found = _news(query)
@@ -402,7 +788,16 @@ def web_search(
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────
 TOOL = {
     "name": "web_search",
-    "description": "Searches the web. Use for ANY question about current facts, events, prices, or topics — always prefer this over guessing. Modes: 'search' (default), 'news' (latest headlines on a topic), 'research' (deep comprehensive answer), 'price' (product cost lookup), 'compare' (side-by-side comparison of items).",
+    "description": (
+        "Use for ANY real-time or time-sensitive question: news, weather, prices, "
+        "scores, rankings, releases, outages, current officials, today's events, "
+        "and anything that may have changed since the model was trained. It uses "
+        "live Google-grounded search, cross-checks trusted sources including "
+        "Wikipedia, and falls back to independent web results. Never answer a "
+        "real-time question from memory. Modes: 'search' (default), 'news' "
+        "(latest headlines), 'research' (deep comprehensive answer), 'price' "
+        "(current product cost), 'compare' (side-by-side comparison)."
+    ),
     "parameters": {
         "type": "OBJECT",
         "properties": {

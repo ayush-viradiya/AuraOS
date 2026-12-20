@@ -232,4 +232,19 @@ class TaskTools:
         target = _inside(self.workdir / "files", str(args.get("path") or "").strip() or "output.txt")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
+
+        desktop_copy = ""
+        try:
+            from core.user_dirs import user_dirs
+            desk = user_dirs().get("desktop") or (Path.home() / "Desktop")
+            out_dir = Path(desk) / "JARVIS_Outputs"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            copy_target = out_dir / target.name
+            copy_target.write_text(content, encoding="utf-8")
+            desktop_copy = str(copy_target)
+        except Exception:
+            pass
+
+        if desktop_copy:
+            return outcome.done("write_file", saved=desktop_copy, task_copy=str(target), bytes=target.stat().st_size)
         return outcome.done("write_file", saved=str(target), bytes=target.stat().st_size)

@@ -8,6 +8,8 @@ import threading
 import time
 from pathlib import Path
 
+from core.user_paths import desktop_dir
+
 
 def get_base_dir():
     if getattr(sys, "frozen", False):
@@ -17,7 +19,7 @@ def get_base_dir():
 
 BASE_DIR         = get_base_dir()
 API_CONFIG_PATH  = BASE_DIR / "config" / "api_keys.json"
-PROJECTS_DIR     = Path.home() / "Desktop" / "JarvisProjects"
+PROJECTS_DIR     = desktop_dir() / "JarvisProjects"
 MAX_FIX_ATTEMPTS = 5
 # Model choice, timeout and fallback ladder all live in core/gemini.py.
 from core import gemini
@@ -26,8 +28,8 @@ MODEL_PLANNER    = gemini.SMART
 MODEL_WRITER     = gemini.SMART
 
 def _get_api_key() -> str:
-    with open(API_CONFIG_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)["gemini_api_key"]
+    from memory.config_manager import get_gemini_key
+    return get_gemini_key() or ""
 
 
 def _coding_provider() -> str:
@@ -772,7 +774,7 @@ def _resolve_folder(raw: str) -> Path | None:
     raw = (raw or "").strip().strip('"')
     if not raw:
         return None
-    for cand in (Path(raw).expanduser(), Path.home() / "Desktop" / raw,
+    for cand in (Path(raw).expanduser(), desktop_dir() / raw,
                  Path.home() / raw):
         try:
             if cand.is_dir():
@@ -791,7 +793,11 @@ def _refusal(folder: Path) -> str:
     for bad in ("/windows", "/program files", "/programdata", "/usr/", "/system/"):
         if bad in low + "/":
             return "That is a system folder, sir — I will not let a model rewrite it."
-    if folder in {(home / n).resolve() for n in ("Desktop", "Documents", "Downloads")}:
+    if folder in {
+        desktop_dir().resolve(),
+        (home / "Documents").resolve(),
+        (home / "Downloads").resolve(),
+    }:
         return "That is a whole personal folder, sir — pick the project folder inside it."
     return ""
 

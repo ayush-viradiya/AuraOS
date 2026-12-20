@@ -90,6 +90,7 @@ class ProvidersOverlay(_HudOverlay):
     # (provider id, [(value, label), ...]) from a worker that went and asked an
     # endpoint what it offers.
     _models_ready = pyqtSignal(str, list)
+    _say_sig = pyqtSignal(str, str, str)
     _OW = 760                       # the window's own minimum is 820
 
     # Which provider fills each slot, and what the slot is FOR — in the words
@@ -122,6 +123,7 @@ class ProvidersOverlay(_HudOverlay):
         # nothing in this folder may run before somebody opens it.
         self._live_ready.connect(self._on_live_ready)
         self._models_ready.connect(self._on_models_ready)
+        self._say_sig.connect(self._say)
         self._model_cache: dict[str, list] = {}
         self._fetching: set = set()
         for _kind in ("tts", "stt", "llm"):
@@ -355,7 +357,7 @@ class ProvidersOverlay(_HudOverlay):
         def report(ok, msg):
             colour = C.TEXT_DIM if ok is None else (C.GREEN if ok else C.RED)
             mark = "" if ok is None else ("✓  " if ok else "✕  ")
-            QTimer.singleShot(0, lambda: self._say(pid, mark + msg, colour))
+            self._say_sig.emit(pid, mark + msg, colour)
 
         threading.Thread(target=lambda: fn(values, report), daemon=True).start()
 
@@ -1125,8 +1127,7 @@ class ProvidersOverlay(_HudOverlay):
                        if good else (tail[-1][:150] if tail else "pip failed"))
             except Exception as e:
                 good, msg = False, f"{type(e).__name__}: {str(e)[:120]}"
-            QTimer.singleShot(0, lambda: self._say(pid, msg,
-                                                   C.GREEN if good else C.RED))
+            self._say_sig.emit(pid, msg, C.GREEN if good else C.RED)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -1180,3 +1181,6 @@ class ProvidersOverlay(_HudOverlay):
         return json.dumps([mode, pipe, used], sort_keys=True, default=str)
 
 
+# Mark 58: the HUD frame, as on every other pop-up (gui/overlays._framed).
+from gui.overlays import _framed  # noqa: E402
+_framed(ProvidersOverlay)

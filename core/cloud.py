@@ -2881,7 +2881,8 @@ def deploy(target: str, port: int, host: str, ssh_port: int, key: str = "") -> N
                 tar.addfile(info, io.BytesIO(data))
         _say(f"▶ Uploading {len(MANIFEST)} files to {target}")
         _sh("scp", "-P", str(ssh_port), *opts, str(bundle), f"{target}:/tmp/jarvis-cloud.tgz")
-    args = f"install --port {int(port)}" + (f" --host {host}" if host else "")
+    import shlex
+    args = f"install --port {int(port)}" + (f" --host {shlex.quote(str(host))}" if host else "")
     remote = ("set -e; rm -rf ~/jarvis-src; tar xzf /tmp/jarvis-cloud.tgz -C ~; "
               "rm -f /tmp/jarvis-cloud.tgz; cd ~/jarvis-src; "
               "command -v python3 >/dev/null || (apt-get update -q && apt-get install -y -q python3); "
@@ -2931,3 +2932,12 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+
+# ── Weather for plugins (MET Norway) ──────────────────────────────────────────
+# Plugins written for Torvis ask core.cloud for these; they live in
+# core/weather_met.py. weather_today above stays Jarvis's own.
+from core.weather_met import (  # noqa: E402,F401
+    GEOCODER, MET_FORECAST, WEATHER_CREDIT, _forecast, forecast_days,
+    geocoder_base, place_of, place_zone, weather_ua,
+)

@@ -9,8 +9,12 @@ import platform
 import shutil
 import subprocess
 import threading
+import time
 import webbrowser
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from core.user_paths import desktop_dir
 from typing import TYPE_CHECKING, Optional
 
 from core import appidentity, outcome
@@ -463,29 +467,115 @@ def _launch_flags(name: str) -> list[str]:
             if name in _CHROMIUM_FAMILY else [])
 
 
+_BROWSER_TITLE_MARKERS = {
+    "chrome": ("googlechrome",),
+    "edge": ("microsoftedge",),
+    "firefox": ("firefox",),
+    "opera": ("opera",),
+    "operagx": ("operagx",),
+    "brave": ("brave",),
+    "vivaldi": ("vivaldi",),
+    "safari": ("safari",),
+}
+_SEARCH_HOSTS = {"google.com", "bing.com", "duckduckgo.com", "yandex.com"}
+_QUERY_STOP_WORDS = {
+    "a", "an", "and", "for", "in", "on", "the", "today", "tomorrow",
+    "weather",
+}
+
+
+def _native_page_markers(url: str) -> tuple[str, ...]:
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+
+    if host in _SEARCH_HOSTS:
+        query = (parse_qs(parsed.query).get("q")
+                 or parse_qs(parsed.query).get("text")
+                 or [""])[0]
+        words = [
+            appidentity.fold(word)
+            for word in query.split()
+            if appidentity.fold(word) not in _QUERY_STOP_WORDS
+        ]
+        if words:
+            return tuple(words[:3])
+
+    labels = [
+        label for label in host.split(".")[:-1]
+        if label not in {"www", "m", "mobile", "accounts", "login", "support"}
+    ]
+    brand = labels[-1] if labels else (host.split(".")[0] if host else "")
+    return (appidentity.fold(brand),) if brand else ()
+
+
+def _native_title_matches(title: str, url: str, browser_name: str) -> bool:
+    folded = appidentity.fold(title)
+    page_markers = _native_page_markers(url)
+    browser_markers = _BROWSER_TITLE_MARKERS.get(
+        browser_name, (appidentity.fold(browser_name),)
+    )
+    return (
+        bool(page_markers)
+        and all(marker in folded for marker in page_markers)
+        and any(appidentity.fold(marker) in folded for marker in browser_markers)
+    )
+
+
+def _native_browser_matches(title: str, browser_name: str) -> bool:
+    folded = appidentity.fold(title)
+    markers = _BROWSER_TITLE_MARKERS.get(
+        browser_name, (appidentity.fold(browser_name),)
+    )
+    return any(appidentity.fold(marker) in folded for marker in markers)
+
+
+def _same_native_url(opened_url: str, requested_url: str) -> bool:
+    opened = urlsplit(_normalize_url(opened_url))
+    requested = urlsplit(_normalize_url(requested_url))
+    opened_host = (opened.hostname or "").lower()
+    requested_host = (requested.hostname or "").lower()
+    if opened_host.startswith("www."):
+        opened_host = opened_host[4:]
+    if requested_host.startswith("www."):
+        requested_host = requested_host[4:]
+    if not opened_host or opened_host != requested_host:
+        return False
+    requested_path = requested.path.rstrip("/") or "/"
+    if requested_path == "/" and not requested.query:
+        return True
+    return (
+        (opened.path.rstrip("/") or "/") == requested_path
+        and opened.query == requested.query
+    )
+
+
+def _visible_native_page_title(
+    url: str, browser_name: str, timeout: float = 1.5,
+) -> str:
+    if _OS != "Windows":
+        return ""
+
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            for window in _native_windows():
+                title = str(window.title or "")
+                if _native_title_matches(title, url, browser_name):
+                    return title
+        except Exception as e:
+            print(f"[Browser] Could not verify the native page: {e}")
+            return ""
+        if time.monotonic() >= deadline:
+            return ""
+        time.sleep(0.1)
+
+
 def _native_outcome(name: str, url: str) -> str:
-    """What a native launch actually established, as opposed to what it asked for.
-
-    THIS RETURNED A SENTENCE SAYING "Opened", AND IT WAS NOT TRUE ENOUGH
-        Handing a URL to a browser executable proves one thing: the executable
-        started. It proves nothing about the page. The address may 404, redirect
-        to a sign-in wall, or - the case that exposed this - be an address the
-        model invented because it did not know the real one.
-
-        Asked to open a user's own YouTube channel, the model guessed a path
-        that does not exist. The browser opened it, this function answered
-        "Opened in operagx: <that address>", and the assistant reported the
-        channel as open while the screen showed an error page. A bare success
-        sentence is exactly the invitation to invent the rest that the rest of
-        this project spent a release removing.
-
-    The browser itself CAN be confirmed, cheaply, from the process table, so
-    that part is reported as fact and the page is reported as unconfirmed. Two
-    different things, said separately, which is the whole point of the outcome
-    vocabulary.
-    """
-    running = bool(appidentity.running(name))
+    """Report a native page as done only after a browser window title matches."""
     if not url:
+        running = bool(appidentity.running(name))
         if running:
             return outcome.done("browser_control", browser=name, opened=True,
                                 verified=True)
@@ -493,12 +583,123 @@ def _native_outcome(name: str, url: str) -> str:
             "browser_control",
             "the browser was launched but has not appeared in the process list "
             "yet", browser=name)
+
+    title = _visible_native_page_title(url, name)
+    if title:
+        return outcome.done(
+            "browser_control", browser=name, opened=url,
+            verified=True, evidence="visible browser window title",
+        )
+
+    running = bool(appidentity.running(name))
     return outcome.unverified(
         "browser_control",
-        "the address was handed to the browser, which does not report back - "
-        "whether the page actually loaded, redirected or does not exist is NOT "
-        "known, so it must not be described as open",
+        "the address was handed to the browser, but no visible browser-window "
+        "title "
+        "did not confirm the requested page",
         browser=name, url=url, browser_running=running)
+
+
+def _native_windows():
+    import pygetwindow
+
+    return [window for window in pygetwindow.getAllWindows() if window.title]
+
+
+def _send_native_close_tab() -> None:
+    import pyautogui
+
+    pyautogui.hotkey("ctrl", "w")
+
+
+def _send_native_next_tab() -> None:
+    import pyautogui
+
+    pyautogui.hotkey("ctrl", "tab")
+
+
+def _send_native_previous_tab() -> None:
+    import pyautogui
+
+    pyautogui.hotkey("ctrl", "shift", "tab")
+
+
+def _close_native_tab(url: str, browser_name: str) -> str:
+    if _OS != "Windows":
+        return outcome.failed(
+            "browser_control",
+            "native tab closing cannot be safely targeted on this platform; "
+            "no tab was closed",
+            browser=browser_name, url=url)
+
+    try:
+        windows = [
+            window for window in _native_windows()
+            if _native_browser_matches(window.title, browser_name)
+        ]
+    except ImportError as e:
+        return outcome.failed(
+            "browser_control",
+            f"native browser-window inspection is unavailable: {e}; no tab "
+            "was closed",
+            browser=browser_name, url=url)
+    except Exception as e:
+        return outcome.failed(
+            "browser_control",
+            f"could not inspect native browser windows: {e}; no tab was closed",
+            browser=browser_name, url=url)
+
+    if not windows:
+        return outcome.failed(
+            "browser_control",
+            "no visible window for the tracked browser was found; no tab was "
+            "closed",
+            browser=browser_name, url=url)
+
+    for window in windows:
+        try:
+            window.activate()
+            time.sleep(0.1)
+            if not window.isActive:
+                continue
+            start_title = str(window.title or "")
+            steps = 0
+            for _ in range(40):
+                current_title = str(window.title or "")
+                if _native_title_matches(current_title, url, browser_name):
+                    _send_native_close_tab()
+                    deadline = time.monotonic() + 1.0
+                    while time.monotonic() < deadline:
+                        if str(window.title or "") != current_title:
+                            return outcome.done(
+                                "browser_control", browser=browser_name,
+                                closed=url, verified=True)
+                        time.sleep(0.1)
+                    return outcome.unverified(
+                        "browser_control",
+                        "the close-tab command was sent, but the browser "
+                        "window title did not change",
+                        browser=browser_name, url=url)
+                if steps and current_title == start_title:
+                    break
+                _send_native_next_tab()
+                steps += 1
+                time.sleep(0.06)
+                if not window.isActive:
+                    break
+            for _ in range(steps):
+                _send_native_previous_tab()
+        except Exception as e:
+            return outcome.failed(
+                "browser_control",
+                f"could not safely locate or close the requested tab: {e}; "
+                "no tab was confirmed closed",
+                browser=browser_name, url=url)
+
+    return outcome.failed(
+        "browser_control",
+        "no visible tab matched the requested page; no tab was closed",
+        browser=browser_name, url=url)
 
 
 def _open_native(url: str, browser_name: Optional[str]) -> str:
@@ -520,6 +721,7 @@ def _open_native(url: str, browser_name: Optional[str]) -> str:
     elif not url:
         # No URL → only a window will open; needs the default browser's exe
         name = _detect_default_browser()
+    observed_name = name or _detect_default_browser()
 
     # Specific browser → launch its own executable, exactly like the user would.
     if name:
@@ -567,27 +769,11 @@ def _open_native(url: str, browser_name: Optional[str]) -> str:
                 ["xdg-open", url],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
-        # HANDED TO THE OPERATING SYSTEM, NOT CONFIRMED.
-        #
-        # os.startfile / open / xdg-open all return as soon as the request is
-        # accepted. None of them waits for a browser, and none reports whether
-        # the page loaded — the same gap that made open_app say "Opened
-        # Spotify." off the back of a shell starting. Unlike the playwright
-        # path above there is no page object here to read a url from, so this
-        # says what it actually knows.
-        return outcome.unverified(
-            "browser_control",
-            "the address was handed to the system's default browser, which "
-            "does not report back - the page is not confirmed open",
-            url=url)
+        return _native_outcome(observed_name, url)
     except Exception:
         try:
             if webbrowser.open(url):
-                return outcome.unverified(
-                    "browser_control",
-                    "the address was handed to the default browser, which does "
-                    "not report back - the page is not confirmed open",
-                    url=url)
+                return _native_outcome(observed_name, url)
         except Exception:
             pass
         return outcome.failed(
@@ -1008,20 +1194,42 @@ class _BrowserSession:
             return await self.go_to(url)
         return "New tab opened."
 
-    async def close_tab(self) -> str:
+    async def close_tab(self, url: str = "") -> str:
         page = self._page
-        if page and not page.is_closed():
-            ctx   = page.context
-            await page.close()
-            pages = ctx.pages
+        if url and self._context:
+            matches = [
+                candidate for candidate in self._context.pages
+                if _same_native_url(candidate.url, url)
+            ]
+            if not matches:
+                return outcome.failed(
+                    "browser_control",
+                    "no automation tab matches the requested URL; no tab "
+                    "was closed",
+                    url=url)
+            if len(matches) > 1:
+                return outcome.ask(
+                    "browser_control",
+                    "more than one automation tab matches the requested URL",
+                    url=url, candidates=len(matches))
+            page = matches[0]
+        if not page or page.is_closed():
+            return outcome.failed(
+                "browser_control", "there is no active tab to close")
+
+        context = page.context
+        closed_url = page.url
+        await page.close()
+        if self._page is page:
+            pages = context.pages
             self._page = pages[-1] if pages else None
-            return "Tab closed."
-        return "No active tab to close."
+        return outcome.done(
+            "browser_control", closed=closed_url, verified=True)
 
     async def screenshot(self, path: str = None) -> str:
         page = await self._get_page()
         try:
-            save_path = path or str(Path.home() / "Desktop" / "jarvis_screenshot.png")
+            save_path = path or str(desktop_dir() / "jarvis_screenshot.png")
             await page.screenshot(path=save_path, full_page=False)
             return f"Screenshot saved: {save_path}"
         except Exception as e:
@@ -1062,7 +1270,7 @@ class _SessionRegistry:
         self._sessions:        dict[str, _BrowserSession] = {}
         self._active_browser:  str                        = ""
         self._lock             = threading.Lock()
-        self._last_native_url: str                        = ""
+        self._native_targets: list[tuple[str, str]]       = []
 
     def has(self, browser_name: str | None = None) -> bool:
         """Is there an active automation session for this browser (or any)?"""
@@ -1072,13 +1280,37 @@ class _SessionRegistry:
             name = _ALIASES.get(browser_name.lower().strip(), browser_name.lower().strip())
             return name in self._sessions
 
-    def note_native_url(self, url: str) -> None:
-        self._last_native_url = url
+    def note_native_url(self, url: str, browser_name: str) -> None:
+        with self._lock:
+            self._native_targets.append((url, browser_name))
+            del self._native_targets[:-40]
 
     def pop_native_url(self) -> str:
         """Returns the last natively-opened URL once (consumed to avoid repeats)."""
-        url, self._last_native_url = self._last_native_url, ""
-        return url
+        target = self.pop_native_target()
+        return target[0] if target else ""
+
+    def pop_native_target(
+        self, browser_name: str | None = None, url: str | None = None,
+    ) -> tuple[str, str] | None:
+        with self._lock:
+            if browser_name:
+                name = _ALIASES.get(browser_name.lower().strip(),
+                                    browser_name.lower().strip())
+            else:
+                name = None
+            for index in range(len(self._native_targets) - 1, -1, -1):
+                target_url, target_browser = self._native_targets[index]
+                if name and name != target_browser:
+                    continue
+                if url and not _same_native_url(target_url, url):
+                    continue
+                return self._native_targets.pop(index)
+            return None
+
+    def clear_native_target(self) -> None:
+        with self._lock:
+            self._native_targets.clear()
 
     def _get_or_create(self, browser_name: str) -> _BrowserSession:
         with self._lock:
@@ -1139,11 +1371,156 @@ class _SessionRegistry:
 
 _registry = _SessionRegistry()
 
+
+def record_native_navigation(url: str, browser_name: str | None = None) -> None:
+    """Remember a native page so a follow-up close_tab targets the real window."""
+    browser = (browser_name or _detect_default_browser()).lower().strip()
+    browser = _ALIASES.get(browser, browser)
+    _registry.note_native_url(_normalize_url(url), browser)
+
+
+def close_tracked_native_tab(
+    browser_name: str | None = None, url: str | None = None,
+) -> str | None:
+    """Close a named tracked page, or the latest one when no URL is given."""
+    target = _registry.pop_native_target(browser_name, url)
+    if not target:
+        return None
+    result = _close_native_tab(*target)
+    if not result.startswith(f"status={outcome.DONE} "):
+        _registry.note_native_url(*target)
+    return result
+
+
+def _chrome_bridge_selected(browser_name: str | None) -> bool:
+    name = browser_name or _detect_default_browser() or ""
+    name = _ALIASES.get(name.lower().strip(), name.lower().strip())
+    return name == "chrome"
+
+
+def _chrome_bridge_result(
+    result: dict, operation: str, browser_name: str = "chrome",
+) -> str:
+    status = str(result.get("status") or "unverified")
+    if status == outcome.DONE and result.get("verified") is not True:
+        return outcome.unverified(
+            "browser_control",
+            "Chrome returned success without verification evidence",
+            browser=browser_name, operation=operation,
+        )
+    details = []
+
+    if operation == "list_tabs":
+        tabs = result.get("tabs")
+        if isinstance(tabs, list):
+            if any(not isinstance(tab, dict) for tab in tabs):
+                return outcome.unverified(
+                    "browser_control",
+                    "Chrome returned malformed tab metadata",
+                    browser=browser_name,
+                )
+            for tab in tabs:
+                details.append(
+                    f"[tab {tab.get('id', '?')}]"
+                    f"{' ACTIVE' if tab.get('active') else ''} "
+                    f"{tab.get('title') or '(untitled)'} | {tab.get('url') or '(URL unavailable)'}"
+                )
+            if not details:
+                details.append("No regular Chrome tabs were returned.")
+            if status == outcome.DONE:
+                return (
+                    outcome.done(
+                        "browser_control", browser=browser_name,
+                        tabs=len(tabs), verified=True,
+                    )
+                    + "\n"
+                    + outcome.untrusted("chrome-tab-list", "\n".join(details))
+                )
+            if status not in (outcome.ASK, outcome.FAILED):
+                return outcome.unverified(
+                    "browser_control",
+                    "Chrome returned an invalid or incomplete tab inventory",
+                    browser=browser_name,
+                )
+        elif status == outcome.DONE:
+            return outcome.unverified(
+                "browser_control",
+                "Chrome returned no usable tab inventory",
+                browser=browser_name,
+            )
+
+    if operation == "close_tab" and isinstance(result.get("closed"), dict):
+        closed = result["closed"]
+        details.append(
+            f"{closed.get('title') or '(untitled)'} | "
+            f"{closed.get('url') or '(URL unavailable)'}"
+        )
+    if isinstance(result.get("candidates"), list):
+        details.extend(
+            f"[tab {item.get('id', '?')}] {item.get('title') or '(untitled)'} | "
+            f"{item.get('url') or '(URL unavailable)'}"
+            for item in result["candidates"] if isinstance(item, dict)
+        )
+    if isinstance(result.get("tab"), dict):
+        tab = result["tab"]
+        details.append(
+            f"{tab.get('title') or '(untitled)'} | "
+            f"{tab.get('url') or '(URL unavailable)'}"
+            + (f" | load={tab.get('status')}" if tab.get("status") else "")
+        )
+
+    reason = str(result.get("reason") or "")
+    evidence = str(result.get("evidence") or "")
+    safe_detail = outcome.untrusted(
+        "chrome-result",
+        "\n".join(([reason] if reason else []) + ([evidence] if evidence else []) + details)
+        or "No additional details.",
+    )
+    if status == outcome.DONE:
+        facts = {
+            "browser": browser_name,
+            "operation": operation,
+            "verified": True,
+        }
+        tab = result.get("tab")
+        if isinstance(tab, dict) and tab.get("status"):
+            facts["tab_status"] = tab["status"]
+        line = outcome.done("browser_control", **facts)
+        return line + "\n" + safe_detail
+    if status == outcome.ASK:
+        return outcome.ask(
+            "browser_control",
+            "more than one Chrome tab matches; which one should I use?",
+            browser=browser_name, operation=operation,
+        ) + "\n" + safe_detail
+    if status == outcome.FAILED:
+        return outcome.failed(
+            "browser_control",
+            "Chrome could not complete the requested tab operation",
+            browser=browser_name, operation=operation,
+        ) + "\n" + safe_detail
+    return outcome.unverified(
+        "browser_control",
+        "Chrome did not confirm the requested tab operation",
+        browser=browser_name, operation=operation,
+    ) + "\n" + safe_detail
+
+
+def _request_chrome_bridge(action: str, **parameters) -> dict | None:
+    try:
+        from core import chrome_bridge
+
+        return chrome_bridge.request(action, **parameters)
+    except Exception as e:
+        print(f"[Browser] Chrome extension bridge unavailable: {e}")
+        return None
+
+
 # Every action this tool answers to. One list, used by the failure message and
 # by nothing else — it exists so that being told "that is not an action" also
 # tells you what the actions ARE.
 _ACTIONS = (
-    "go_to", "search", "new_tab", "close_tab",
+    "go_to", "search", "new_tab", "close_tab", "list_tabs",
     "click", "smart_click", "type", "smart_type", "fill_form", "press",
     "scroll", "get_text", "get_url", "screenshot",
     "back", "forward", "reload",
@@ -1197,6 +1574,28 @@ def browser_control(
         _log(player, result)
         return result
 
+    if action == "list_tabs":
+        if browser and not _chrome_bridge_selected(browser):
+            result = outcome.failed(
+                "browser_control",
+                "native tab inventory is currently available only for Chrome",
+                browser=browser,
+            )
+        else:
+            response = _request_chrome_bridge("list_tabs", timeout=6.0)
+            result = (
+                _chrome_bridge_result(response, "list_tabs")
+                if response is not None else
+                outcome.unverified(
+                    "browser_control",
+                    "the JARVIS Chrome extension is not connected; install and "
+                    "enable the Chrome Bridge to inspect manually opened tabs",
+                    browser="chrome",
+                )
+            )
+        _log(player, result)
+        return result
+
     if action == "close_all":
         result = _registry.close_all()
         _log(player, result)
@@ -1239,15 +1638,92 @@ def browser_control(
         else:
             nav_url = params.get("url", "").strip()
 
+        if _chrome_bridge_selected(browser):
+            bridge_action = "navigate_active" if action == "go_to" else "create_tab"
+            response = _request_chrome_bridge(
+                bridge_action,
+                timeout=9.0,
+                url=_normalize_url(nav_url),
+            )
+            if response is not None:
+                result = _chrome_bridge_result(response, action)
+                if response.get("status") != outcome.FAILED:
+                    record_native_navigation(nav_url, "chrome")
+                _log(player, result)
+                return result
+
         result = _open_native(nav_url, browser)
-        # Remembered unless it outright FAILED. `unverified` is now the normal
-        # answer for a native open - the browser does not report back - and
-        # treating that as a problem would stop the automation session ever
-        # resuming the page the user is actually looking at.
         if nav_url and not result.startswith(f"status={outcome.FAILED} "):
-            _registry.note_native_url(_normalize_url(nav_url))
+            record_native_navigation(nav_url, browser)
         _log(player, result)
         return result
+
+    if action == "close_tab":
+        requested_url = str(params.get("url") or "").strip()
+        requested_tab_id = params.get("tab_id")
+        if "tab_id" in params and (
+            isinstance(requested_tab_id, bool)
+            or not isinstance(requested_tab_id, int)
+        ):
+            result = outcome.failed(
+                "browser_control",
+                "tab_id must be an integer returned by list_tabs; no tab was closed",
+                browser=browser or "chrome",
+            )
+            _log(player, result)
+            return result
+        if (requested_url or isinstance(requested_tab_id, int)) and _chrome_bridge_selected(browser):
+            response = _request_chrome_bridge(
+                "close_tab",
+                timeout=6.0,
+                **(
+                    {"url": _normalize_url(requested_url)}
+                    if requested_url else {}
+                ),
+                **(
+                    {"tab_id": requested_tab_id}
+                    if isinstance(requested_tab_id, int) else {}
+                ),
+            )
+            if response is not None:
+                result = _chrome_bridge_result(response, "close_tab")
+                if response.get("status") == outcome.DONE and requested_url:
+                    _registry.pop_native_target("chrome", requested_url)
+                _log(player, result)
+                return result
+            if isinstance(requested_tab_id, int):
+                result = outcome.unverified(
+                    "browser_control",
+                    "the Chrome extension is unavailable, so the exact tab ID "
+                    "could not be verified or closed",
+                    browser="chrome", tab_id=requested_tab_id,
+                )
+                _log(player, result)
+                return result
+
+        result = close_tracked_native_tab(browser, requested_url)
+        if result is not None:
+            _log(player, result)
+            return result
+        if (
+            not requested_url
+            and requested_tab_id is None
+            and _chrome_bridge_selected(browser)
+        ):
+            response = _request_chrome_bridge("close_active", timeout=6.0)
+            if response is not None:
+                result = _chrome_bridge_result(response, "close_tab")
+                _log(player, result)
+                return result
+        if not _registry.has(browser):
+            result = outcome.failed(
+                "browser_control",
+                "there is no tracked native page or active automation tab to "
+                "close; no tab was closed",
+                browser=browser,
+            )
+            _log(player, result)
+            return result
 
     # ── Interactive actions (click/type/read…) ───────────────────────────────
     # These require a physically controllable browser; the automation window
@@ -1288,7 +1764,7 @@ def browser_control(
         elif action == "press":
             result = sess.run(sess.press(params.get("key", "Enter")))
         elif action == "close_tab":
-            result = sess.run(sess.close_tab())
+            result = sess.run(sess.close_tab(params.get("url", "")))
         elif action == "screenshot":
             result = sess.run(sess.screenshot(params.get("path")))
         elif action == "back":
@@ -1326,6 +1802,13 @@ TOOL = {
         "address, search, click, type, scroll, read the page, manage tabs, go "
         "back and forward. Anything happening on a website is this tool - it "
         "reads the page itself, which nothing else in the assistant can do. "
+        "close_tab uses its 'url' argument to target a specific Chrome tab; "
+        "without one it closes the most recently tracked native page, then the "
+        "active regular Chrome tab if the extension is connected. list_tabs "
+        "reports titles and URLs for all regular tabs in the connected Chrome "
+        "profile, including tabs opened manually. "
+        "close and close_all apply only to automation sessions. Never close the "
+        "browser app unless the user explicitly asks. "
         "THIS TOOL OPENS THE BROWSER ITSELF. Never call open_app for the "
         "browser first - doing both launches it twice, the second copy on a "
         "different profile with none of the user's sign-ins. 'Open Chrome and "
@@ -1349,23 +1832,23 @@ TOOL = {
         "and click something on it - call 'screen_agent' instead: it plans the "
         "steps, calls this tool for each of them, and checks after every one "
         "that it actually worked. "
-        "Read the status it returns. 'done' means it was confirmed - for an "
-        "open, the url reported back is the page's OWN address, so if it "
-        "differs from what was asked for the site redirected and the user "
-        "should be told. 'unverified' means the address was handed to a browser "
-        "that does not report back: whether the page loaded, redirected or does "
-        "not exist is unknown, so say it was opened but NOT confirmed and never "
-        "that the page is up. 'failed' means nothing happened."
+        "Read the status it returns. 'done' means the page was confirmed from "
+        "its actual URL in an automation session, Chrome's tab API, or a "
+        "matching active window title in the native browser. For Chrome, a "
+        "tab status of 'loading' means the tab exists but page loading is not "
+        "complete. 'unverified' means the available browser "
+        "evidence could not confirm the requested page; say it was requested "
+        "but do NOT claim it loaded. 'failed' means nothing happened."
     ),
     "brief": (
-        "Controls the web browser: open a URL, navigate, click, read the page."
+        "Controls the web browser: open a URL, navigate, click, read and close pages. close_tab can target the tracked page by URL; it never closes the browser app."
     ),
     "parameters": {
         "type": "OBJECT",
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "go_to | search | click | type | scroll | fill_form | smart_click | smart_type | get_text | get_url | press | new_tab | close_tab | screenshot | back | forward | reload | switch | list_browsers | close | close_all"
+                "description": "go_to | search | click | type | scroll | fill_form | smart_click | smart_type | get_text | get_url | press | new_tab | close_tab (URL or tab_id targets the exact Chrome tab; without either closes the tracked or active Chrome tab) | list_tabs (all tabs in the connected Chrome profile) | screenshot | back | forward | reload | switch | list_browsers | close | close_all"
             },
             "browser": {
                 "type": "STRING",
@@ -1373,7 +1856,11 @@ TOOL = {
             },
             "url": {
                 "type": "STRING",
-                "description": "URL for go_to / new_tab action"
+                "description": "URL for go_to / new_tab; for close_tab, the exact URL or domain of the tab to close"
+            },
+            "tab_id": {
+                "type": "INTEGER",
+                "description": "Exact Chrome tab ID from list_tabs, for closing one tab when multiple tabs match"
             },
             "query": {
                 "type": "STRING",

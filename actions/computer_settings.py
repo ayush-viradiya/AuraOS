@@ -41,9 +41,8 @@ def _get_base_dir() -> Path:
     return Path(__file__).resolve().parent.parent
 
 def _get_api_key() -> str:
-    path = _get_base_dir() / "config" / "api_keys.json"
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)["gemini_api_key"]
+    from memory.config_manager import get_gemini_key
+    return get_gemini_key() or ""
 
 def _get_macos_wifi_interface() -> str:
     try:
@@ -669,8 +668,34 @@ def lock_screen():
                 subprocess.run(cmd, capture_output=True)
                 return
 
-def open_system_settings():
+_SETTINGS_URIS = {
+    "night_light": "ms-settings:nightlight",
+    "nightlight":  "ms-settings:nightlight",
+    "display":     "ms-settings:display",
+    "wifi":        "ms-settings:network-wifi",
+    "network":     "ms-settings:network-status",
+    "bluetooth":   "ms-settings:bluetooth",
+    "sound":       "ms-settings:sound",
+    "audio":       "ms-settings:sound",
+    "power":       "ms-settings:powersleep",
+    "battery":     "ms-settings:batterysaver",
+    "apps":        "ms-settings:appsfeatures",
+    "updates":     "ms-settings:windowsupdate",
+    "privacy":     "ms-settings:privacy",
+    "personalize": "ms-settings:personalization",
+}
+
+
+def open_system_settings(page: str = ""):
+    p = str(page or "").strip().lower().replace(" ", "_")
     if _OS == "Windows":
+        if p in ("control_panel", "control"):
+            subprocess.Popen(["control.exe"])
+            return
+        uri = _SETTINGS_URIS.get(p)
+        if uri:
+            os.startfile(uri)
+            return
         pyautogui.hotkey("win", "i")
     elif _OS == "Darwin":
         subprocess.Popen(["open", "-a", "System Preferences"])
@@ -679,6 +704,169 @@ def open_system_settings():
             if subprocess.run(["which", cmd[0]], capture_output=True).returncode == 0:
                 subprocess.Popen(cmd)
                 return
+
+
+def _night_light_set(mode: str = "toggle") -> tuple[bool, str]:
+    """Turn Windows Night Light on, off, or toggle via ms-settings:nightlight + UIA."""
+    if _OS != "Windows":
+        return False, "Night Light control is currently supported on Windows."
+    try:
+        from core import appidentity, screenview
+        os.startfile("ms-settings:nightlight")
+        target_el = None
+        already_msg = ""
+        for _ in range(8):
+            time.sleep(0.35)
+            view = screenview.look(budget_s=0.5, allow_ocr=False)
+            for el in getattr(view, "elements", ()) or ():
+                name = appidentity.fold(getattr(el, "name", "") or "").strip()
+                if mode == "on":
+                    if "turn on now" in name:
+                        target_el = el
+                        break
+                    if "turn off now" in name:
+                        already_msg = "Night Light is already on."
+                        break
+                elif mode == "off":
+                    if "turn off now" in name:
+                        target_el = el
+                        break
+                    if "turn on now" in name:
+                        already_msg = "Night Light is already off."
+                        break
+                else:
+                    if "turn on now" in name or "turn off now" in name:
+                        target_el = el
+                        break
+            if target_el is not None or already_msg:
+                break
+
+        if already_msg:
+            pyautogui.hotkey("alt", "f4")
+            return True, already_msg
+        if target_el is not None:
+            left, top, w, h = target_el.rect
+            pyautogui.click(int(left + w / 2), int(top + h / 2))
+            time.sleep(0.25)
+            pyautogui.hotkey("alt", "f4")
+            return True, f"Night Light turned {'on' if mode == 'on' else 'off' if mode == 'off' else 'toggled'}."
+        return False, "Opened Night Light settings, but could not locate the toggle button."
+    except Exception as e:
+        return False, f"Night Light failed: {e}"
+
+
+def night_light_on():     return _night_light_set("on")
+def night_light_off():    return _night_light_set("off")
+def night_light_toggle(): return _night_light_set("toggle")
+
+
+def _list_active_audio_outputs() -> list[tuple[str, str]]:
+    """Return [(FriendlyName, device_id), ...] for active Windows playback endpoints."""
+    if _OS != "Windows":
+        return []
+    try:
+        from pycaw.pycaw import AudioUtilities
+        from pycaw.constants import AudioDeviceState
+        out: list[tuple[str, str]] = []
+        for dev in AudioUtilities.GetAllDevices():
+            dev_id = str(getattr(dev, "id", "") or "")
+            name = str(getattr(dev, "FriendlyName", "") or "").strip()
+            state = getattr(dev, "state", None)
+            if not dev_id.startswith("{0.0.0.") or not name:
+                continue
+            if state == AudioDeviceState.Active:
+                out.append((name, dev_id))
+        return out
+    except Exception:
+        return []
+
+
+def _set_default_audio_output(target: str) -> tuple[bool, str]:
+    """Switch Windows default audio output device by name or role ('laptop' / 'bluetooth')."""
+    if _OS != "Windows":
+        return False, "Audio output switching is currently supported on Windows."
+    devices = _list_active_audio_outputs()
+    if not devices:
+        return False, "No active audio output devices were found."
+
+    q = (target or "").strip().lower()
+    chosen: tuple[str, str] | None = None
+
+    if q in ("laptop", "speaker", "speakers", "internal", "built-in", "builtin"):
+        for name, did in devices:
+            nl = name.lower()
+            if "speaker" in nl or "realtek" in nl or "internal" in nl:
+                chosen = (name, did)
+                break
+    elif q in ("bluetooth", "bt", "headphones", "headset", "buds", "earbuds", "earphones"):
+        for name, did in devices:
+            nl = name.lower()
+            if any(k in nl for k in ("headphone", "headset", "buds", "airpods", "bluetooth", "hands-free", "earphone")):
+                chosen = (name, did)
+                break
+    else:
+        for name, did in devices:
+            if q and q in name.lower():
+                chosen = (name, did)
+                break
+
+    if chosen is None:
+        names = ", ".join(n for n, _ in devices)
+        return False, f"Could not find an active audio output matching '{target}'. Active outputs: {names}"
+
+    try:
+        import comtypes
+        from comtypes import GUID, HRESULT, COMMETHOD
+        from ctypes import c_int
+        from ctypes.wintypes import LPCWSTR
+
+        class _IPolicyConfig(comtypes.IUnknown):
+            _iid_ = GUID("{F8679F50-850A-41CF-9C72-430F290290C8}")
+            _methods_ = [
+                COMMETHOD([], HRESULT, "Unused1"),
+                COMMETHOD([], HRESULT, "Unused2"),
+                COMMETHOD([], HRESULT, "Unused3"),
+                COMMETHOD([], HRESULT, "Unused4"),
+                COMMETHOD([], HRESULT, "Unused5"),
+                COMMETHOD([], HRESULT, "Unused6"),
+                COMMETHOD([], HRESULT, "Unused7"),
+                COMMETHOD([], HRESULT, "Unused8"),
+                COMMETHOD([], HRESULT, "Unused9"),
+                COMMETHOD([], HRESULT, "Unused10"),
+                COMMETHOD([], HRESULT, "SetDefaultEndpoint",
+                          (["in"], LPCWSTR, "wszDeviceId"),
+                          (["in"], c_int, "eRole")),
+            ]
+
+        comtypes.CoInitialize()
+        pc = comtypes.CoCreateInstance(
+            GUID("{870AF99C-171D-4F9E-AF0D-E63DF40C2BC9}"),
+            _IPolicyConfig,
+        )
+        for role in (0, 1, 2):
+            pc.SetDefaultEndpoint(chosen[1], role)
+        return True, f"Switched audio output to {chosen[0]}."
+    except Exception as e:
+        return False, f"Audio output switch failed: {e}"
+
+
+def audio_output_laptop():
+    return _set_default_audio_output("laptop")
+
+
+def audio_output_bluetooth():
+    return _set_default_audio_output("bluetooth")
+
+
+def audio_output_set(target: str):
+    return _set_default_audio_output(target)
+
+
+def audio_outputs_list() -> tuple[bool, str]:
+    devices = _list_active_audio_outputs()
+    if not devices:
+        return False, "No active audio output devices found."
+    return True, "Active audio outputs: " + ", ".join(n for n, _ in devices)
 
 def open_file_explorer():
     if _OS == "Windows":
@@ -852,6 +1040,13 @@ ACTION_MAP: dict[str, callable] = {
     "file_explorer":       open_file_explorer,
     "open_run":            open_run,
     "dark_mode":           dark_mode,
+    "night_light_on":      night_light_on,
+    "night_light_off":     night_light_off,
+    "night_light_toggle":  night_light_toggle,
+    "audio_output_laptop":    audio_output_laptop,
+    "audio_output_bluetooth": audio_output_bluetooth,
+    "audio_output_set":       audio_output_set,
+    "audio_outputs_list":     audio_outputs_list,
     "toggle_wifi":         toggle_wifi,
     "restart":             restart_computer,
     "shutdown":            shutdown_computer,
@@ -908,13 +1103,20 @@ _ALIASES = {
     "mute":            ("silence", "sound off", "no sound"),
     "brightness_up":   ("brighter", "raise brightness", "increase brightness"),
     "brightness_down": ("dimmer", "dim", "lower brightness", "decrease brightness"),
-    "close_window":    ("close this", "close it"),
+    "close_tab":       ("close this", "close it"),
     "full_screen":     ("fullscreen", "maximise screen"),
     "show_desktop":    ("minimise everything", "go to desktop"),
     "lock_screen":     ("lock", "lock the pc", "lock computer"),
     "sleep_display":   ("screen off", "turn off the screen", "display off"),
-    "dark_mode":       ("night mode", "light mode", "toggle theme"),
-    "toggle_wifi":     ("wifi", "wi-fi", "internet off", "internet on"),
+    "dark_mode":          ("night mode", "light mode", "toggle theme"),
+    "night_light_on":     ("turn on night light", "enable night light", "blue light filter on"),
+    "night_light_off":    ("turn off night light", "disable night light", "blue light filter off"),
+    "night_light_toggle": ("night light", "toggle night light"),
+    "audio_output_laptop": ("laptop speakers", "switch to speakers", "use laptop speaker", "internal speakers"),
+    "audio_output_bluetooth": ("bluetooth audio", "switch to bluetooth", "use headphones", "use earbuds"),
+    "audio_output_set": ("switch audio output", "change audio output", "set audio output"),
+    "audio_outputs_list": ("list audio devices", "audio outputs", "connected speakers"),
+    "toggle_wifi":        ("wifi", "wi-fi", "internet off", "internet on"),
     "task_manager":    ("processes", "task list"),
     "screenshot":      ("capture screen", "take a screenshot", "snip"),
     "refresh_page":    ("refresh", "reload page"),
@@ -928,7 +1130,7 @@ _ALIASES = {
 
 _VALUE_ACTIONS = {"volume_set", "type_text", "press_key", "reload_n",
                   "scroll_up", "scroll_down", "brightness_set",
-                  "seek_forward", "seek_backward"}
+                  "seek_forward", "seek_backward", "audio_output_set"}
 
 # `value` is how far these move, not how many times to call them.
 _STEP_ACTIONS = {"volume_up", "volume_down", "brightness_up", "brightness_down"}
@@ -1015,6 +1217,7 @@ def computer_settings(
     raw_action  = params.get("action", "").strip()
     description = params.get("description", "").strip()
     value       = params.get("value", None)
+    requested_url = params.get("url", "").strip()
 
     if not raw_action and description:
         detected   = _detect_action(description)
@@ -1026,6 +1229,33 @@ def computer_settings(
 
     if not action:
         return _suggest(description or raw_action)
+
+    if action == "close_tab" and requested_url:
+        try:
+            from actions.browser_control import browser_control
+            return browser_control(
+                {"action": "close_tab", "url": requested_url},
+                player=player,
+            )
+        except Exception as e:
+            return outcome.failed(
+                "computer_settings",
+                f"could not close the requested browser tab: {e}",
+                url=requested_url,
+            )
+
+    if action in ("close_tab", "close_window"):
+        try:
+            from actions.browser_control import close_tracked_native_tab
+            tracked_result = close_tracked_native_tab()
+        except Exception as e:
+            return outcome.failed(
+                "computer_settings",
+                f"could not close JARVIS's tracked browser tab: {e}",
+                wanted=action,
+            )
+        if tracked_result is not None:
+            return tracked_result
 
     print(f"[Settings] Action: {action}  Value: {value}  OS: {_OS}")
     if player:
@@ -1080,6 +1310,14 @@ def computer_settings(
         except Exception as e:
             return outcome.failed("computer_settings",
                                   f"the volume could not be set: {e}", wanted=action)
+
+    # Window actions on Windows delegate to window_control so they target the
+    # front non-assistant window and read the state back.
+    _WINDOW = {"minimize": "minimize", "maximize": "maximize",
+               "snap_left": "snap_left", "snap_right": "snap_right"}
+    if action in _WINDOW and _OS == "Windows":
+        from actions.window_control import window_control
+        return window_control({"action": _WINDOW[action], "app": params.get("app") or ""})
 
     if action in ("type_text", "write_on_screen", "type", "write"):
         text = str(value or params.get("text", "")).strip()
@@ -1170,6 +1408,21 @@ def computer_settings(
             f"its position. If the video is on the assistant's own display, use "
             f"video_player action='seek' instead, which is exact",
             wanted=action, seconds=seconds)
+
+    if action in ("night_light_on", "night_light_off", "night_light_toggle",
+                  "audio_output_laptop", "audio_output_bluetooth", "audio_outputs_list"):
+        ok, msg = ACTION_MAP[action]()
+        return outcome.done(msg) if ok else outcome.failed("computer_settings", msg)
+    if action == "audio_output_set":
+        target = str(params.get("value") or "").strip()
+        if not target:
+            return outcome.failed("computer_settings", "Please specify which audio output device to use.")
+        ok, msg = audio_output_set(target)
+        return outcome.done(msg) if ok else outcome.failed("computer_settings", msg)
+    if action == "open_settings":
+        page = str(params.get("value") or "").strip()
+        open_system_settings(page)
+        return outcome.done(f"Opened {'Control Panel' if 'control' in page.lower() else page or 'System Settings'}.")
 
     func = ACTION_MAP.get(action)
     if not func:
@@ -1293,11 +1546,11 @@ def computer_settings(
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────
 TOOL = {
     "name": "computer_settings",
-    "description": "Controls the computer: volume, mute, brightness, media playback (play/pause, next, previous, seek), window management, keyboard shortcuts, typing text on screen, fullscreen, dark mode, WiFi, restart, shutdown, scrolling, tab management, zoom, screenshots, lock screen, refresh/reload page. Use for ANY single computer control command. NUMBERS MATTER: a level the user names is volume_set / brightness_set with value = that level ('volume to 100', 'max' = 100, 'half' = 50); an amount to change by is volume_up / volume_down / brightness_up / brightness_down with value = the amount ('30 louder' = 30; no amount = 10). Never approximate a level with repeated up/down calls. For a key worth repeating (zoom_in, next_tab, go_back, page_down, undo...) pass `times`. Media keys reach music and video apps without focusing them; seek_forward / seek_backward take value = seconds and act on the app in front (for a video on the assistant's own display use video_player instead). restart, shutdown and toggle_wifi put a confirmation on the user's screen and do NOT happen until they press it — never claim they are done. Volume, mute, brightness and dark mode can be reversed with the `undo` tool.",
+    "description": "Controls the computer: volume, mute, brightness, media playback (play/pause, next, previous, seek), window management, keyboard shortcuts, typing text on screen, fullscreen, dark mode, WiFi, restart, shutdown, scrolling, tab management, zoom, screenshots, lock screen, refresh/reload page. Use for ANY single computer control command. For 'close it' after JARVIS opened a page, use browser_control close_tab so the tracked page is actually targeted; use this tool's close_tab only when the user means the currently active tab. Never close the browser application unless the user explicitly asks to close or quit it. NUMBERS MATTER: a level the user names is volume_set / brightness_set with value = that level ('volume to 100', 'max' = 100, 'half' = 50); an amount to change by is volume_up / volume_down / brightness_up / brightness_down with value = the amount ('30 louder' = 30; no amount = 10). Never approximate a level with repeated up/down calls. For a key worth repeating (zoom_in, next_tab, go_back, page_down, undo...) pass `times`. Media keys reach music and video apps without focusing them; seek_forward / seek_backward take value = seconds and act on the app in front (for a video on the assistant's own display use video_player instead). restart, shutdown and toggle_wifi put a confirmation on the user's screen and do NOT happen until they press it — never claim they are done. Volume, mute, brightness and dark mode can be reversed with the `undo` tool.",
     # Used in place of `description` only when a small model is on a tool
     # budget - Gemini still gets the full text. See providers/schema.py.
     "brief": (
-        "Changes a computer setting: volume, brightness, WiFi, window layout, power. Name the action in 'action'."
+        "Controls computer settings and tabs. For a named page, pass its URL and use browser_control close_tab; without a URL, this tool closes the current active tab."
     ),
     "parameters": {
         "type": "OBJECT",
@@ -1316,6 +1569,7 @@ TOOL = {
                 "type": "STRING",
                 "description": (
                     "The exact action. Prefer this over `description` — pick one of: "
+                    "For a named browser page, use close_tab and provide its URL in `url`. "
                     "volume_set | volume_up | volume_down | mute | unmute | toggle_mute | "
                     "brightness_set | brightness_up | brightness_down | sleep_display | "
                     "media_play_pause | media_next | media_previous | media_stop | "
@@ -1329,7 +1583,8 @@ TOOL = {
                     "scroll_bottom | page_up | page_down | copy | paste | cut | "
                     "undo | redo | select_all | save | enter | escape | press_key | "
                     "type_text | screenshot | lock_screen | open_settings | "
-                    "file_explorer | open_run | dark_mode | toggle_wifi | "
+                    "file_explorer | open_run | dark_mode | night_light_on | night_light_off | night_light_toggle | "
+                    "audio_output_laptop | audio_output_bluetooth | audio_output_set | audio_outputs_list | toggle_wifi | "
                     "restart | shutdown"
                 )
             },
@@ -1347,6 +1602,13 @@ TOOL = {
                     "brightness_up/down: how much to change by (default 10). "
                     "seek_forward/backward: seconds. scroll_up/down: wheel notches. "
                     "type_text: the text. press_key: the key name."
+                )
+            },
+            "url": {
+                "type": "STRING",
+                "description": (
+                    "URL or domain of the specific browser page to close; "
+                    "used only with close_tab."
                 )
             },
             "times": {

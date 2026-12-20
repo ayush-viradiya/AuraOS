@@ -53,6 +53,8 @@ class _Pending:
     detail:  str
     run:     Callable[[], str]
     at:      float
+    report:    Optional[Callable[[str], None]] = None
+    on_cancel: Optional[Callable[[], None]] = None
 
 
 _pending: Optional[_Pending] = None
@@ -79,8 +81,26 @@ def _log(msg: str) -> None:
             pass
 
 
-def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
+def _call(fn, *args) -> None:
+    if fn is None:
+        return
+    try:
+        fn(*args)
+    except Exception as e:
+        print(f"[Confirm] callback failed: {type(e).__name__}: {e}")
+
+
+def request(key: str, title: str, detail: str, run: Callable[[], str],
+            report: Optional[Callable[[str], None]] = None,
+            on_cancel: Optional[Callable[[], None]] = None,
+            always: Optional[Callable[[], None]] = None,
+            on_behalf: bool = False) -> str:
     """Park an irreversible action behind the on-screen gate.
+
+    `report(result)` receives what `run` returned once it ran; `on_cancel()`
+    is called when it is cancelled, expires or cannot be asked. `always` and
+    `on_behalf` are accepted for plugins written for Torvis: here every such
+    step is simply asked, as a plain confirmation.
 
     Returns the sentence the tool should hand back to the model — phrased as an
     instruction so the assistant asks the user out loud in their own language,
@@ -90,12 +110,14 @@ def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
     if _show_cb is None:
         # No interface bound (headless, or a very early call). Refuse rather
         # than silently performing something irreversible.
+        _call(on_cancel)
         return (f"I cannot confirm '{title}' right now because the interface is "
                 f"not available, so I have not done it.")
 
     with _lock:
         _pending = _Pending(key=key, title=title, detail=detail,
-                            run=run, at=time.monotonic())
+                            run=run, at=time.monotonic(),
+                            report=report, on_cancel=on_cancel)
 
     try:
         _show_cb(title, detail)
@@ -105,6 +127,13 @@ def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
         return f"Could not ask for confirmation: {e}. Nothing was done."
 
     _log(f"SYS: Awaiting confirmation — {title}")
+    try:
+        from core import telegram
+        mgr = telegram.manager()
+        if mgr is not None:
+            mgr.send_confirm_card(title, detail)
+    except Exception:
+        pass
     return (
         f"[CONFIRMATION_PENDING] I have put a confirmation on screen for: {title}. "
         f"Say ONE short sentence in the user's own language telling them you need "
@@ -134,18 +163,22 @@ def resolve(accepted: bool) -> None:
 
     if time.monotonic() - p.at > TIMEOUT_SECONDS:
         _log(f"SYS: Confirmation expired — {p.title}")
+        _call(p.on_cancel)
         return
 
     if not accepted:
         _log(f"SYS: Cancelled — {p.title}")
+        _call(p.on_cancel)
         return
 
     def _worker():
         try:
             result = p.run() or "Done."
             _log(f"SYS: Confirmed — {p.title}. {result}")
+            _call(p.report, result)
         except Exception as e:
             _log(f"ERR: {p.title} failed — {e}")
+            _call(p.report, f"Failed: {e}")
 
     threading.Thread(target=_worker, daemon=True,
                      name=f"confirm-{p.key}").start()

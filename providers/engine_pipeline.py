@@ -480,7 +480,7 @@ class PipelineEngine:
             if thinking.hid:
                 self._timing["thought"] = thinking.hid
 
-            text = "".join(said)
+            text = " ".join(said)
 
             # A prompt-mode model answers with JSON instead of a tool-call field.
             if not calls and self.caps.get("tool_format") == "prompt":

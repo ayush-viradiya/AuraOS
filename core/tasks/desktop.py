@@ -73,6 +73,37 @@ def _call(method: str, *args) -> None:
 def _notify(event: str, task: dict | None, text: str) -> None:
     if not task:
         return
+    telegram = (task.get("extra") or {}).get("telegram") if isinstance(task.get("extra"), dict) else None
+    if not telegram:
+        telegram = (task.get("telegram") or {}) if isinstance(task.get("telegram"), dict) else None
+    chat_id = int(telegram.get("chat_id") or 0) if telegram else 0
+    if chat_id:
+        try:
+            from core import telegram as _telegram
+            remote = _telegram.manager()
+            if remote:
+                title = task.get("title") or ""
+                if event == "started":
+                    remote.send_text_sync(chat_id, f"⏳ Background task started: {title}\nTask ID: {task['id']}")
+                elif event == "progress":
+                    remote.send_text_sync(chat_id, f"📌 {title}: {str(text or '')[:3500]}")
+                elif event == "done":
+                    body = str(task.get("result") or text or "").strip() or "Task completed."
+                    remote.send_text_sync(chat_id, f"✅ {title}\n\n{body[:3900]}")
+                    report = str(task.get("report") or "")
+                    if report:
+                        from pathlib import Path
+                        if Path(report).is_file():
+                            remote.send_document_sync(chat_id, report, f"Report: {title}")
+                elif event == "failed":
+                    remote.send_text_sync(chat_id,
+                                          f"❌ {title} failed: {str(task.get('error') or text or 'unknown')[:3500]}")
+                elif event == "waiting":
+                    remote.send_text_sync(chat_id, f"⏳ {title} is waiting for model quota.")
+                elif event == "cancelled":
+                    remote.send_text_sync(chat_id, f"🛑 {title} was cancelled.")
+        except Exception as e:
+            print(f"[Tasks] Telegram notification failed: {type(e).__name__}: {e}")
     title = task.get("title") or ""
     deliver = task.get("deliver") or "voice"
     if event == "started":
@@ -82,19 +113,53 @@ def _notify(event: str, task: dict | None, text: str) -> None:
         if deliver == "silent":
             return
         report = task.get("report") or ""
+        if report:
+            try:
+                from pathlib import Path
+                from core.user_dirs import user_dirs
+                rp = Path(report)
+                if rp.is_file():
+                    desk = Path(user_dirs().get("desktop") or (Path.home() / "Desktop")) / "JARVIS_Outputs"
+                    desk.mkdir(parents=True, exist_ok=True)
+                    dest = desk / f"{task.get('id', 'task')}_{rp.name}"
+                    dest.write_bytes(rp.read_bytes())
+                    report = str(dest)
+                    # If the user asked for a PDF deliverable, auto-convert .md/.txt to PDF too
+                    if "pdf" in (task.get("task") or "").lower() and dest.suffix.lower() in (".md", ".txt"):
+                        try:
+                            from actions.file_processor import file_processor
+                            file_processor({"file_path": str(dest), "action": "to_pdf"})
+                            pdf_cand = dest.with_suffix(".pdf")
+                            if pdf_cand.is_file():
+                                report = str(pdf_cand)
+                        except Exception:
+                            pass
+            except Exception:
+                pass
         # The panel title is the app's own English label; the task's title is the
         # user's words and goes in the body, where it is not upper-cased.
         body = f"{title}\n\n{(task.get('result') or '').strip()}"
         if report:
             body += f"\n\n— Full report: {report}"
+            try:
+                from core import telegram
+                mgr = telegram.manager()
+                if mgr is not None:
+                    st = mgr.status()
+                    cid = st.get("chat_id") or st.get("active_chat_id")
+                    if cid:
+                        mgr.send_document_sync(int(cid), report, caption=f"Task finished: {title[:120]}")
+            except Exception:
+                pass
         _call("show_content", "BACKGROUND TASK", body[:4000])
         if deliver == "voice":
             from core import outcome
+            report_note = f" Exact saved report path: {report}." if report else ""
             _call("request_say",
                   "[BACKGROUND TASK FINISHED] A task the user gave you earlier is done: "
                   f"'{(task.get('task') or '')[:200]}'. Tell the user in one or two sentences "
                   "what came of it — the headline, not the whole result — and that the full "
-                  "result is on the screen and saved as a report. Speak in the user's language. "
+                  f"result is on the screen and saved as a report.{report_note} Speak in the user's language. "
                   "Do not call any tool for this.\n"
                   + outcome.untrusted("task-result", (task.get("result") or "")[:3000]))
     elif event == "failed":

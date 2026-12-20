@@ -71,7 +71,7 @@ from memory.memory_manager import (
 # Only tools that are tied to live-session state stay inline in this file
 # (screen_process, close_camera, save_memory, manage_monitor, shutdown_jarvis,
 # system_status).
-from core import outcome
+from core import inputlock, outcome
 from core.action_loader import strip_meta
 from actions.screen_processor  import _capture_camera, _capture_screen
 from actions.system_monitor    import SystemMonitor, get_system_status
@@ -335,8 +335,8 @@ def _render_prompt(template: str, values: dict) -> str:
 
 
 def _get_api_key() -> str:
-    with open(API_CONFIG_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)["gemini_api_key"]
+    from memory.config_manager import get_gemini_key
+    return get_gemini_key() or ""
 
 
 def _gemini_usable() -> bool:
@@ -457,10 +457,11 @@ TOOL_DECLARATIONS = [
     {
         "name": "shutdown_jarvis",
         "description": (
-            "Shuts down the assistant completely. "
-            "Call this when the user expresses intent to end the conversation, "
-            "close the assistant, say goodbye, or stop Jarvis. "
-            "The user can say this in ANY language."
+            "Shuts the assistant's program down completely - it closes at once. "
+            "Only when the user explicitly asks to quit, close, exit or turn off "
+            "the assistant itself ('shut down', 'close Jarvis', 'exit'), in any "
+            "language. NOT for thanks, 'that's all', 'bye', 'see you' or the end "
+            "of a topic: then just answer briefly - the assistant stays on."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -471,8 +472,11 @@ TOOL_DECLARATIONS = [
         "name": "save_memory",
         "description": (
             "Save an important personal fact about the user to long-term memory. "
-            "Call this silently whenever the user reveals something worth remembering: "
-            "name, age, city, job, preferences, hobbies, relationships, projects, or future plans. "
+            "Call this silently whenever the user STATES something about themselves "
+            "or their life worth remembering: name, age, city, job, preferences, hobbies, "
+            "relationships, projects, or future plans. A question they ask or a task they "
+            "give is not such a fact, and neither is the conversation itself - a greeting, "
+            "what was just asked, how it went. "
             "Do NOT call for: weather, reminders, searches, or one-time commands. "
             "Do NOT announce that you are saving — just call it silently. "
             "Values must be in English regardless of the conversation language."
@@ -551,6 +555,36 @@ TOOL_DECLARATIONS = [
     },
 ]
 
+def _next_synced_prefix(
+    target: str,
+    shown: int,
+    batch_dur: float,
+    queued_audio_s: float,
+    turn_done: bool = False,
+    out_level: float = 1.0,
+) -> tuple[int, str]:
+    """Advance revealed transcript characters in step with spoken audio playback."""
+    n = len(target)
+    if shown >= n or n == 0:
+        return n, target
+    if out_level <= 0.015 and not turn_done:
+        return shown, target[:shown].strip()
+
+    rem_chars = n - shown
+    if turn_done:
+        # All audio is now queued; pace remaining characters across actual remaining audio.
+        est_total_s = max(batch_dur, batch_dur + max(0.0, queued_audio_s))
+        step = max(1, round(rem_chars * (batch_dur / est_total_s)))
+    else:
+        # While streaming, never jump by queue depth — pace at natural spoken speed (~14.5 chars/s).
+        step = max(1, round(14.5 * batch_dur))
+
+    pos = min(n, shown + step)
+    while pos < n and not target[pos].isspace():
+        pos += 1
+    return pos, target[:pos].strip()
+
+
 class _ReconnectSignal(Exception):
     """Raised inside the session TaskGroup to force a clean, voluntary reconnect
     (e.g. the user picked a new voice — the voice is fixed at connect time, so
@@ -587,6 +621,25 @@ def _keep_context_of(exc: BaseException) -> bool:
             if _is_reconnect_signal(sub):
                 return _keep_context_of(sub)
     return True
+
+
+def _exception_details(exc: BaseException) -> str:
+    """Include nested TaskGroup failures when classifying a session disconnect."""
+    if isinstance(exc, BaseExceptionGroup):
+        nested = "; ".join(_exception_details(sub) for sub in exc.exceptions)
+        return f"{type(exc).__name__}: {exc}" + (f"; {nested}" if nested else "")
+    return f"{type(exc).__name__}: {exc}"
+
+
+def _is_network_failure(exc: BaseException) -> bool:
+    details = _exception_details(exc).lower()
+    return any(marker in details for marker in (
+        "timeouterror", "timed out", "getaddrinfo", "cancellederror",
+        "connectionrefusederror", "oserror", "cannot connect",
+        "connectionclosed", "connection closed", "ping timeout",
+        "1006", "1008", "1011", "client inactivity",
+        "operation was aborted", "closing connection",
+    ))
 
 
 class JarvisLive:
@@ -671,6 +724,9 @@ class JarvisLive:
         self._resume_handle: str | None = None
         self._turn_done_event: asyncio.Event | None = None
         self._dashboard     = None
+        self._telegram_pending_chats: set[int] = set()
+        self._telegram_source_chat: int | None = None
+        self._telegram_recent_output_files: list[str] = []
         self._briefing_sent    = False          # morning briefing fires once per process
         self._sys_monitor      = SystemMonitor()  # persistent cooldown state
         self._proactive        = ProactiveEngine()
@@ -706,6 +762,7 @@ class JarvisLive:
         self.ui.get_plugins = self._plugin_registry.list_for_ui
         self.ui.get_plugin_settings = self._plugin_registry.settings_schemas  # ⚙ settings tab
         self.ui.request_say = self.plugin_say   # plugins: mid-task speech channel
+        self.ui.send_telegram_file = self.send_telegram_file
 
         # Tool access for plugins that ORCHESTRATE other tools rather than doing
         # a job themselves — screen_agent is the first, and the reason this
@@ -732,6 +789,79 @@ class JarvisLive:
         except Exception as e:
             print(f"[Tasks] background tasks unavailable: {e}")
 
+        # Telegram is a remote face over the same live session and action
+        # registries. It has no separate model, and no widget/thread access.
+        try:
+            from core import telegram as _telegram
+            self._telegram = _telegram.attach(_telegram.TelegramRemote(
+                on_text=self._on_telegram_text,
+                on_file=self._on_telegram_file,
+                log=self.ui.write_log,
+            ))
+        except Exception as e:
+            self._telegram = None
+            print(f"[Telegram] unavailable: {e}")
+
+        # Away Mode is independent of Live/Telegram turn processing. Security
+        # events are persisted locally and delivered through the existing Bot API.
+        try:
+            from core.away_mode import AwayModeManager
+
+            def _away_alert(event: dict) -> None:
+                event["gui_status"] = "shown"
+                self.ui.show_security_alert(event)
+                self.ui.write_log(f"[Security] JARVIS SECURITY ALERT: {event.get('name')}")
+
+            def _away_notify(event: dict) -> None:
+                chat_id = int(getattr(self._away_mode, "status", lambda: {})().get("chat_id") or 0)
+                if not chat_id or not getattr(self, "_telegram", None):
+                    event["notification_status"] = "not_sent_no_authorized_chat"
+                    return
+                risk = int(event.get("risk") or 0)
+                risk_name = ("Normal", "Informational", "Warning", "High", "Critical")[min(4, risk)]
+                text = (
+                    "JARVIS SECURITY NOTICE\n\n"
+                    f"Away Mode is active.\n"
+                    f"Event: {event.get('name')}\n"
+                    f"Time: {event.get('timestamp')}\n"
+                    f"Source: {event.get('source')}\n"
+                    f"Risk: {risk_name}\n"
+                    f"{event.get('details')}"
+                )
+                try:
+                    future = asyncio.run_coroutine_threadsafe(
+                        self._telegram.send_text(chat_id, text),
+                        self._loop,
+                    )
+                    delivered = future.result(timeout=12)
+                    event["notification_status"] = "delivered" if delivered else "failed"
+                    with self._away_mode._lock:
+                        self._away_mode._state["telegram_channel_status"] = "connected" if delivered else "failed"
+                        self._away_mode._state["last_telegram_delivery"] = (
+                            event["timestamp"] if delivered
+                            else f"{event['timestamp']} | FAILED"
+                        )
+                        self._away_mode._save()
+                except Exception as e:
+                    event["notification_status"] = "failed"
+                    with self._away_mode._lock:
+                        self._away_mode._state["telegram_channel_status"] = "failed"
+                        self._away_mode._state["last_telegram_delivery"] = f"{event['timestamp']} | FAILED"
+                        self._away_mode._state["last_error"] = f"{type(e).__name__}: {e}"
+                        self._away_mode._save()
+                    print(f"[Security] Telegram notification failed: {type(e).__name__}: {e}")
+
+            self._away_mode = AwayModeManager(
+                notify=_away_notify,
+                alert=_away_alert,
+            )
+            if self._away_mode.status().get("active"):
+                print("[Security] Persisted Away Mode state found; monitoring will recover on run.")
+        except Exception as e:
+            self._away_mode = None
+            print(f"[Security] Away Mode unavailable: {type(e).__name__}: {e}")
+        self.ui.security_action = self._security_action
+
         # Routines (core/routines): the opening briefing, the check-in, the news
         # watch and every scheduled thing the user sets up. If they cannot load,
         # _routines stays None and the fixed schedules they replaced run instead.
@@ -748,6 +878,16 @@ class JarvisLive:
             ))
         except Exception as e:
             print(f"[Routines] unavailable, using the fixed schedules: {e}")
+
+        # The input lock (core/inputlock): a plugin may hold this computer's own
+        # input - Face Lock does, until it has seen the owner.
+        inputlock.attach(
+            self.ui,
+            can_speak=lambda: bool(getattr(self, "session", None)
+                                   and getattr(self, "_loop", None)),
+            speak=self.plugin_say,
+        )
+        inputlock.on_release(self._after_unlock)
 
         # ── Wake word ────────────────────────────────────────────────────────
         # _awake gates the mic (see _listen_audio) and the background speakers.
@@ -907,7 +1047,7 @@ class JarvisLive:
         # Failures are written in core/outcome's vocabulary, because that is what
         # the caller reads. A plain "Tool 'x' failed" sentence was counted as a
         # tool that RAN by the screen agent, which only recognises status lines.
-        from core import outcome
+        from core import inputlock, outcome
         parameters = parameters or {}
         try:
             if self._action_registry.has(name):
@@ -918,7 +1058,11 @@ class JarvisLive:
                                                  player=self.ui,
                                                  session_memory=None)
         except Exception as e:
-            return outcome.failed(name, f"the tool raised an error: {e}")
+            return outcome.unverified(
+                name,
+                f"the tool raised {type(e).__name__}; completion could not be "
+                f"confirmed: {e}",
+            )
         return outcome.failed(name, "no tool with this name is available")
 
     # ── Leaving ─────────────────────────────────────────────────────────────────
@@ -967,6 +1111,13 @@ class JarvisLive:
                 asyncio.run_coroutine_threadsafe(self._wrap_up(), loop).result(timeout)
             except Exception as e:
                 print(f"[JARVIS] wrap-up cut short: {e!r}")
+            try:
+                from core import chrome_bridge
+                asyncio.run_coroutine_threadsafe(
+                    chrome_bridge.stop(), loop
+                ).result(min(timeout, 2.0))
+            except Exception as e:
+                print(f"[ChromeBridge] shutdown: {e!r}")
         self._stop_engines()
 
     # ── Routines (core/routines) ─────────────────────────────────────────────────
@@ -974,8 +1125,20 @@ class JarvisLive:
     # said now, and how to say it. Everything reaches the session the way a
     # plugin's speech does.
 
+    def _after_unlock(self) -> None:
+        """The input lock was let go: now is when the user arrived."""
+        self._last_user_speech = time.monotonic()
+        poke = getattr(getattr(self, "_routines", None), "poke", None)
+        if callable(poke):
+            try:
+                poke()
+            except Exception:
+                pass
+
     def _routine_ready(self) -> bool:
         if not getattr(self, "session", None) or not getattr(self, "_loop", None):
+            return False
+        if inputlock.held():
             return False
         if not getattr(self, "_awake", False):
             return False
@@ -1082,6 +1245,43 @@ class JarvisLive:
             asyncio.run_coroutine_threadsafe(_say(), loop)
         except Exception as e:
             print(f"[PluginSay] {e}")
+
+    def send_telegram_file(
+        self, path: str, caption: str = "", chat_id: int | None = None
+    ) -> tuple[bool, str]:
+        """Deliver an image to the current or most recently authorized Telegram chat."""
+        telegram = getattr(self, "_telegram", None)
+        loop = getattr(self, "_loop", None)
+        if telegram is None or loop is None or not telegram.status().get("running"):
+            return False, "Telegram is not connected."
+
+        destination = chat_id or getattr(self, "_telegram_source_chat", None)
+        if not destination:
+            destination = telegram.status().get("chat_id")
+        try:
+            destination = int(destination or 0)
+        except (TypeError, ValueError):
+            destination = 0
+        if destination <= 0:
+            return False, "No authorized Telegram chat is available; send a message to the bot first."
+
+        try:
+            future = asyncio.run_coroutine_threadsafe(
+                telegram.send_file(
+                    destination,
+                    str(path),
+                    str(caption or "Image generated by JARVIS."),
+                    source="image_studio",
+                ),
+                loop,
+            )
+            delivered = bool(future.result(timeout=75))
+        except Exception as e:
+            return False, f"Telegram delivery could not be confirmed ({type(e).__name__})."
+        if delivered:
+            return True, "Image delivered to the authorized Telegram chat."
+        detail = telegram.status().get("last_error") or "Telegram did not confirm delivery."
+        return False, str(detail)[:300]
 
     # ── stall watchdog ───────────────────────────────────────────────────────
 
@@ -1236,6 +1436,489 @@ class JarvisLive:
             self._loop
         )
 
+    def _security_action(self, action: str):
+        action = str(action or "").strip().lower()
+        manager = getattr(self, "_away_mode", None)
+        if action.startswith("acknowledge:"):
+            event_id = action.split(":", 1)[1]
+            if manager:
+                state = manager.status()
+                unresolved = state.get("unresolved_alerts") or []
+                state["unresolved_alerts"] = [
+                    item for item in unresolved
+                    if str(item) != event_id
+                ]
+                manager._save()
+            return "Security alert acknowledged."
+        if action == "diagnostics":
+            return manager.diagnostics() if manager else {
+                "away_mode": "inactive",
+                "monitoring_health": "failed",
+                "last_heartbeat": "none",
+                "modules": {},
+                "event_count": 0,
+            }
+        if action == "activate":
+            if not manager:
+                return "Away Mode is unavailable."
+            state = manager.activate(
+                chat_id=int(getattr(self, "_telegram_source_chat", None) or manager.status().get("chat_id") or 0),
+                user_id=int(manager.status().get("user_id") or 0),
+            )
+            return manager.diagnostics()
+        if action == "deactivate":
+            if not manager:
+                return "Away Mode is unavailable."
+            manager.deactivate()
+            return {"away_mode": "inactive", "monitoring_health": "disabled"}
+        if action in ("test_gui", "test_input"):
+            if not manager:
+                return "Security test is unavailable."
+            event = manager.synthetic_test_event(action.replace("test_", "", 1))
+            self.ui.show_security_alert(event)
+            return "TEST ALERT shown through the real Qt alert pipeline."
+        if action == "test_telegram":
+            chat_id = int(getattr(self, "_telegram_source_chat", None) or
+                          (manager.status().get("chat_id") if manager else 0) or 0)
+            if not chat_id or not getattr(self, "_telegram", None):
+                return "Telegram security test failed: no authorized current chat."
+            if manager:
+                event = manager.synthetic_test_event("telegram")
+            else:
+                event = {"timestamp": "unknown"}
+            ok = asyncio.run_coroutine_threadsafe(
+                self._telegram.send_text(
+                    chat_id,
+                    "JARVIS SECURITY TEST\n\n"
+                    "TEST ALERT - NOT A REAL SECURITY INCIDENT\n"
+                    "Telegram security notification pipeline verified.",
+                ),
+                self._loop,
+            ).result(timeout=12)
+            return (
+                "Telegram security test passed: Bot API confirmed delivery."
+                if ok else "Telegram security test failed: Bot API did not confirm delivery."
+            )
+        if action == "history":
+            if not manager:
+                return "Security event history is unavailable."
+            rows = manager.history(60)
+            if not rows:
+                return "No security events recorded in the last 60 minutes."
+            return "\n".join(
+                f"{r.get('timestamp')} | {r.get('name')} | "
+                f"{r.get('severity') or r.get('risk')} | {r.get('source')}"
+                for r in rows[-20:]
+            )
+        return f"Unknown security action: {action}"
+
+    async def _on_telegram_text(self, meta: dict, files: list[str]) -> None:
+        """Route an authorized Telegram message into the normal Live session."""
+        if not self.session:
+            if getattr(self, "_telegram", None):
+                await self._telegram.send_text(
+                    int(meta.get("chat_id") or 0),
+                    "MARK LVII is online but its AI session is not ready yet. "
+                    "Wait for the desktop to show that JARVIS is connected, then send your message again.",
+                )
+            return
+        chat_id = int(meta.get("chat_id") or 0)
+        self._telegram_source_chat = chat_id
+        self._telegram_pending_chats.add(chat_id)
+
+        text = str(meta.get("text") or "").strip()
+        lower = text.lower()
+
+        if "run security diagnostics" in lower or "test monitoring health" in lower:
+            if getattr(self, "_away_mode", None):
+                data = self._away_mode.diagnostics()
+                await self._telegram.send_text(
+                    chat_id,
+                    "JARVIS SECURITY DIAGNOSTICS\n"
+                    f"- Away Mode: {data.get('away_mode')}\n"
+                    f"- Monitoring health: {data.get('monitoring_health')}\n"
+                    f"- Last heartbeat: {data.get('last_heartbeat')}\n"
+                    f"- Event count: {data.get('event_count')}\n"
+                    + "\n".join(
+                        f"- {name}: {value}"
+                        for name, value in (data.get("modules") or {}).items()
+                    ),
+                )
+            else:
+                await self._telegram.send_text(chat_id, "Security diagnostics are unavailable.")
+            return
+
+        if "test telegram" in lower or "telegram security notification" in lower:
+            result = self._security_action("test_telegram")
+            await self._telegram.send_text(chat_id, str(result))
+            return
+
+        if "test gui" in lower or "local gui alert" in lower:
+            result = self._security_action("test_gui")
+            await self._telegram.send_text(chat_id, str(result))
+            return
+
+        # Away Mode is a real persistent state, not a Live-model acknowledgement.
+        if (
+            any(k in lower for k in ("activate away mode", "enable away mode"))
+            or (
+                "away mode" in lower
+                and any(k in lower for k in ("start", "turn on", "enable", "activate"))
+            )
+            or (
+                any(k in lower for k in ("keep an eye", "stay alert", "monitor my laptop"))
+                and "stop" not in lower
+            )
+        ):
+            if getattr(self, "_away_mode", None):
+                state = self._away_mode.activate(
+                    chat_id=chat_id,
+                    user_id=int(meta.get("user_id") or 0),
+                )
+                modules = state.get("modules") or {}
+                if not modules:
+                    started = self._away_mode.start()
+                    modules = started.get("modules") or {}
+                await self._telegram.send_text(
+                    chat_id,
+                    "JARVIS Away Mode activated.\n"
+                    "Monitoring state: Active\n"
+                    + "\n".join(
+                        f"- {name}: {value}"
+                        for name, value in modules.items()
+                    )
+                    + "\n\nOrdinary input activity is logged. Suspicious conclusions "
+                    "require supporting evidence.",
+                )
+            else:
+                await self._telegram.send_text(
+                    chat_id,
+                    "Could not activate Away Mode: the monitoring coordinator is unavailable.",
+                )
+            return
+
+        if (
+            any(k in lower for k in ("deactivate away mode", "disable away mode", "stop away mode"))
+            or (
+                "away mode" in lower
+                and any(k in lower for k in ("stop", "turn off", "disable", "deactivate"))
+            )
+        ):
+            if getattr(self, "_away_mode", None):
+                self._away_mode.deactivate()
+                await self._telegram.send_text(
+                    chat_id,
+                    "JARVIS Away Mode deactivated.\n"
+                    "Away Mode-specific alert policies stopped; essential JARVIS monitoring remains unchanged.",
+                )
+            else:
+                await self._telegram.send_text(
+                    chat_id,
+                    "Could not deactivate Away Mode: the monitoring coordinator is unavailable.",
+                )
+            return
+
+        if (
+            "monitoring status" in lower
+            or "away mode status" in lower
+            or ("show" in lower and "monitor" in lower)
+        ):
+            if getattr(self, "_away_mode", None):
+                state = self._away_mode.status()
+                modules = state.get("modules") or {}
+                lines = [
+                    "JARVIS Monitoring Status",
+                    f"- Away Mode: {'active' if state.get('active') else 'inactive'}",
+                    f"- Activated: {state.get('activated_at') or 'not active'}",
+                    f"- Last heartbeat: {state.get('last_heartbeat') or 'none'}",
+                ]
+                lines.extend(f"- {name}: {value}" for name, value in modules.items())
+                await self._telegram.send_text(chat_id, "\n".join(lines))
+            else:
+                await self._telegram.send_text(chat_id, "Away Mode monitoring is unavailable.")
+            return
+
+        if (
+            ("last " in lower and ("minute" in lower or "minutes" in lower or "activity" in lower))
+            or "what happened" in lower
+            or "recent activity" in lower
+        ):
+            match = re.search(r"(\d+)\s*(?:minute|minutes)", lower)
+            minutes = int(match.group(1)) if match else 30
+            if getattr(self, "_away_mode", None):
+                events = self._away_mode.history(minutes)
+                if not events:
+                    await self._telegram.send_text(
+                        chat_id,
+                        f"No security events were recorded in the last {minutes} minutes.",
+                    )
+                else:
+                    lines = [f"JARVIS activity in the last {minutes} minutes:"]
+                    for event in events[-30:]:
+                        lines.append(
+                            f"- {event.get('timestamp')} | "
+                            f"{event.get('name')} | Risk {event.get('risk')} | "
+                            f"{event.get('details')}"
+                        )
+                    await self._telegram.send_text(chat_id, "\n".join(lines))
+            else:
+                await self._telegram.send_text(chat_id, "Security event history is unavailable.")
+            return
+
+        if "lock" in lower and ("laptop" in lower or "computer" in lower or "windows" in lower):
+            if getattr(self, "_away_mode", None):
+                ok, message = self._away_mode.lock_laptop()
+                await self._telegram.send_text(chat_id, message)
+            else:
+                await self._telegram.send_text(chat_id, "Laptop locking is unavailable.")
+            return
+        if "screen" in lower and any(k in lower for k in ("show", "capture", "what", "see")):
+            try:
+                img_b, mime_t = await asyncio.to_thread(_capture_screen)
+                if self._telegram:
+                    import tempfile
+                    shot = Path(tempfile.gettempdir()) / f"mark-lvii-screen-{chat_id}.jpg"
+                    shot.write_bytes(img_b)
+                    await self._telegram.send_file(
+                        chat_id, str(shot),
+                        "Current MARK LVII laptop screen",
+                        source="screenshot",
+                    )
+                    try:
+                        shot.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+                await self.session.send_client_content(
+                    turns={"role": "user", "parts": [
+                        {"inline_data": {"mime_type": mime_t, "data":
+                            __import__("base64").b64encode(img_b).decode("ascii")}},
+                        {"text": (
+                            "[REMOTE SOURCE: TELEGRAM]\n"
+                            f"chat_id={chat_id}\n"
+                            f"message_id={meta.get('message_id')}\n"
+                            "The user requested a live view or analysis of the laptop screen. "
+                            "Describe what is visible and answer the request in the same language."
+                        )},
+                    ]},
+                    turn_complete=True,
+                )
+                return
+            except Exception as e:
+                await self._telegram.send_text(chat_id, f"Could not capture the screen: {type(e).__name__}.")
+
+        if (
+            any(k in lower for k in ("camera", "webcam"))
+            and any(k in lower for k in ("photo", "picture", "take", "capture", "send"))
+        ):
+            try:
+                img_b, mime_t = await asyncio.to_thread(_capture_camera)
+                if not self._telegram:
+                    await self.session.send_client_content(
+                        turns={"role": "user", "parts": [{"text":
+                            "[REMOTE SOURCE: TELEGRAM]\n"
+                            "The Telegram Bot API transport is unavailable, so the camera photo could not be sent."
+                        }]},
+                        turn_complete=True,
+                    )
+                    return
+                else:
+                    delivered = await self._telegram.send_photo_bytes(
+                        chat_id,
+                        img_b,
+                        filename=f"jarvis-camera-{time.strftime('%Y%m%d-%H%M%S')}.jpg",
+                        caption="Photo captured by MARK LVII at your request.",
+                    )
+                    if not delivered:
+                        detail = self._telegram.status().get("last_error") or "unknown Telegram delivery error"
+                        await self._telegram.send_text(
+                            chat_id,
+                            f"The camera photo was captured but could not be delivered: {detail}",
+                        )
+                        return
+
+                await self.session.send_client_content(
+                    turns={"role": "user", "parts": [
+                        {"inline_data": {"mime_type": mime_t, "data":
+                            __import__("base64").b64encode(img_b).decode("ascii")}},
+                        {"text": (
+                            "[REMOTE SOURCE: TELEGRAM]\n"
+                            f"chat_id={chat_id}\n"
+                            f"message_id={meta.get('message_id')}\n"
+                            "The user explicitly requested a camera photo. "
+                            "The photo was captured and sent through the Telegram Bot API. "
+                            "Briefly confirm the successful delivery; do not offer desktop Telegram."
+                        )},
+                    ]},
+                    turn_complete=True,
+                )
+                return
+            except Exception as e:
+                if self._telegram:
+                    await self._telegram.send_text(
+                        chat_id,
+                        f"Could not capture or send the camera photo: {type(e).__name__}: {e}",
+                    )
+                return
+
+        if (
+            any(k in lower for k in ("send", "share", "upload", "deliver"))
+            and any(k in lower for k in ("here", "telegram", "bot", "it"))
+            and not any(k in lower for k in (
+                "image", "picture", "photo", "generated", "studio"
+            ))
+            and getattr(self, "_telegram_recent_output_files", None)
+        ):
+            latest = Path(self._telegram_recent_output_files[-1])
+            if latest.is_file():
+                delivered = await self._telegram.send_file(
+                    chat_id,
+                    str(latest),
+                    "Requested file from MARK LVII",
+                    source="conversation-context",
+                )
+                if delivered:
+                    await self._telegram.send_text(
+                        chat_id,
+                        f"Sent {latest.name} to this Telegram conversation.",
+                    )
+                    return
+                await self._telegram.send_text(
+                    chat_id,
+                    f"Could not send {latest.name}; Telegram rejected or could not transfer the file.",
+                )
+                return
+
+        parts = (
+            "[REMOTE SOURCE: TELEGRAM]\n"
+            f"chat_id={chat_id}\n"
+            f"user_id={meta.get('user_id')}\n"
+            f"message_id={meta.get('message_id')}\n"
+            f"timestamp={meta.get('timestamp')}\n"
+            "Message type: text\n"
+            "Deliver the normal assistant response back to this Telegram chat.\n"
+            "User instruction:\n"
+            f"{text}"
+        )
+        if files:
+            parts += "\n\nPreviously received files in this Telegram conversation:\n" + "\n".join(files[-10:])
+        try:
+            await self.session.send_client_content(
+                turns={"role": "user", "parts": [{"text": parts}]},
+                turn_complete=True,
+            )
+        except Exception as e:
+            if self._telegram:
+                await self._telegram.send_text(chat_id, f"MARK LVII could not process that message: {type(e).__name__}.")
+
+    async def _on_telegram_file(self, meta: dict) -> None:
+        chat_id = int(meta.get("chat_id") or 0)
+        path = str(meta.get("file_path") or "")
+        if not path or not Path(path).is_file():
+            if self._telegram:
+                await self._telegram.send_text(chat_id, "The attachment could not be saved.")
+            return
+        self._telegram_source_chat = chat_id
+        self._telegram_pending_chats.add(chat_id)
+        kind = str(meta.get("message_type") or "")
+        is_image = kind == "photo" or Path(path).suffix.lower() in {
+            ".png", ".jpg", ".jpeg", ".webp"
+        }
+        image_reference = None
+        if is_image:
+            try:
+                from modules.image_studio import get_manager
+                image_reference = get_manager().remember_reference(path, chat_id)
+            except Exception as e:
+                self.ui.write_log(
+                    f"ERR: Could not add Telegram image to Image Studio: {type(e).__name__}."
+                )
+        action = {
+            "photo": "describe",
+            "voice": "transcribe",
+            "audio": "transcribe",
+            "video": "info",
+            "document": "summarize",
+        }.get(kind, "info")
+
+        instruction = str(meta.get("text") or "").strip()
+        if is_image:
+            from actions.file_processor import IMAGE_DESCRIPTION_PROMPT
+            description_instruction = IMAGE_DESCRIPTION_PROMPT
+            if instruction:
+                description_instruction += (
+                    "\nThe sender's caption/request was: " + instruction[:1000]
+                    + "\nKeep the visual description grounded in the image."
+                )
+            instruction = description_instruction
+        params = {
+            "file_path": path,
+            "action": "analyze" if is_image else action,
+            "instruction": instruction or "Analyze this attachment and explain its contents clearly.",
+            "_telegram_chat_id": chat_id,
+            "_origin": "telegram",
+        }
+        if is_image:
+            params["save"] = False
+        try:
+            from actions.file_processor import file_processor
+            from core import inputlock, outcome
+            result = await asyncio.to_thread(file_processor, params, self.ui)
+            display_result = outcome.unwrap(result)
+            if image_reference:
+                try:
+                    from modules.image_studio import get_manager
+                    get_manager().set_reference_description(
+                        image_reference["file_path"], display_result
+                    )
+                except Exception as e:
+                    self.ui.write_log(
+                        f"ERR: Could not save Telegram image description: {type(e).__name__}."
+                    )
+            if self._telegram and (not is_image or not self.session):
+                await self._telegram.send_text(
+                    chat_id,
+                    f"{'Image description' if is_image else 'Attachment analyzed'}:\n"
+                    f"{display_result[:3800]}",
+                )
+            # Also make the file available to follow-up Live turns.
+            if self.session:
+                if is_image:
+                    image_context = (
+                        "[REMOTE SOURCE: TELEGRAM IMAGE]\n"
+                        f"chat_id={chat_id}\n"
+                        f"message_id={meta.get('message_id')}\n"
+                        "The user shared an image and wants it understood. Give them an "
+                        "accurate, natural description grounded in the visual analysis below. "
+                        + (
+                            "It is stored as the latest Image Studio reference for this chat; "
+                            "if the user caption asks to edit or use it as a reference, call "
+                            "image_studio with operation='edit' or 'reference'. "
+                            if image_reference else
+                            "Image Studio could not store it as a reference, but the visual "
+                            "description is available below. "
+                        )
+                        + f"Sender caption/request: {str(meta.get('text') or '(none)')[:1000]}\n"
+                        f"Grounded visual analysis:\n{result[:10000]}"
+                    )
+                else:
+                    image_context = (
+                        "[REMOTE SOURCE: TELEGRAM]\n"
+                        f"chat_id={chat_id}\n"
+                        f"message_id={meta.get('message_id')}\n"
+                        f"Attached file: {path}\n"
+                        f"File analysis result:\n{str(result)[:12000]}"
+                    )
+                await self.session.send_client_content(
+                    turns={"role": "user", "parts": [{"text": image_context}]},
+                    turn_complete=True,
+                )
+        except Exception as e:
+            if self._telegram:
+                await self._telegram.send_text(
+                    chat_id,
+                    f"Could not analyze the attachment: {type(e).__name__}.",
+                )
+
     def _tail_active(self) -> bool:
         """True while the speakers may still be finishing our last sentence."""
         return time.monotonic() < self._tail_until
@@ -1341,6 +2024,13 @@ class JarvisLive:
                     break
             if drained:
                 print(f"[JARVIS] ✋ Interrupted — {drained} audio chunks discarded")
+        if getattr(self, "_live_target_text", ""):
+            spoken_prefix = self._live_target_text[:getattr(self, "_live_shown_chars", 0)].strip()
+            if spoken_prefix:
+                self.ui.finish_live_response(spoken_prefix)
+        self._live_target_text = ""
+        self._live_shown_chars = 0
+        self._live_final_text = ""
         self.set_speaking(False)
         # The words we were about to mouth are never going to be spoken now.
         self._visemes.reset()
@@ -1574,6 +2264,22 @@ class JarvisLive:
     async def _execute_tool(self, fc) -> types.FunctionResponse:
         name = fc.name
         args = dict(fc.args or {})
+        if getattr(self, "_telegram_source_chat", None):
+            if name in ("background_tasks", "file_processor"):
+                args["_origin"] = "telegram"
+                args["_telegram_chat_id"] = self._telegram_source_chat
+            elif name == "image_studio":
+                args["_telegram_chat_id"] = self._telegram_source_chat
+        if (name == "image_studio" and not args.get("image_path")
+                and not getattr(self, "_telegram_source_chat", None)):
+            operation = str(args.get("operation") or "").lower()
+            if operation in ("describe", "edit", "variation", "reference"):
+                current_file = self.ui.current_file
+                if current_file and Path(current_file).is_file() \
+                        and Path(current_file).suffix.lower() in {
+                            ".png", ".jpg", ".jpeg", ".webp"
+                        }:
+                    args["image_path"] = current_file
 
         print(f"[JARVIS] 🔧 {name}  {args}")
         _t_tool = time.monotonic()
@@ -1595,7 +2301,9 @@ class JarvisLive:
             )
 
         loop   = asyncio.get_event_loop()
-        result = "Done."
+        result = outcome.unverified(
+            name, "the tool returned without a result; completion could not be confirmed"
+        )
 
         try:
             if name == "recall_memory":
@@ -1632,10 +2340,39 @@ class JarvisLive:
                         self.ui.start_camera_stream()
                         self._vision_cam_active = True
                         print(f"[Vision] 📷 Camera: {len(img_b):,} bytes")
+                        chat_id = getattr(self, "_telegram_source_chat", None)
+                        asks_for_photo = any(
+                            word in str(user_text or "").lower()
+                            for word in ("photo", "picture")
+                        )
+                        if chat_id is not None and asks_for_photo:
+                            delivered = bool(
+                                self._telegram
+                                and await self._telegram.send_photo_bytes(
+                                    chat_id,
+                                    img_b,
+                                    filename=f"jarvis-camera-{time.strftime('%Y%m%d-%H%M%S')}.jpg",
+                                    caption="Photo captured by MARK LVII at your request.",
+                                )
+                            )
+                            if delivered:
+                                result_note = "The camera photo was delivered to the Telegram chat."
+                            else:
+                                detail = (
+                                    self._telegram.status().get("last_error", "")
+                                    if self._telegram else "Telegram transport is unavailable."
+                                )
+                                result_note = (
+                                    "The camera photo was captured but could not be delivered "
+                                    f"to Telegram. {detail}"
+                                )
+                        else:
+                            result_note = ""
                         _stall = "camera"
                     else:
                         img_b, mime_t = await loop.run_in_executor(None, _capture_screen)
                         print(f"[Vision] 🖥️  Screen: {len(img_b):,} bytes")
+                        result_note = ""
                         _stall = "screen"
                     self._pending_vision = (img_b, mime_t, user_text, angle)
                     # The image is attached to this same exchange, so there is
@@ -1646,7 +2383,7 @@ class JarvisLive:
                     result = (
                         f"[VISION_ACTIVE] {_stall.capitalize()} captured and attached to this "
                         f"same exchange. Do not acknowledge and do not answer yet — the image "
-                        f"is arriving with this result. Reply once, from what you actually see "
+                        f"is arriving with this result. {result_note} Reply once, from what you actually see "
                         f"in it."
                     )
 
@@ -1699,9 +2436,58 @@ class JarvisLive:
                         except Exception:
                             await asyncio.sleep(1.5)
                     await asyncio.gather(_goodbye(), self._wrap_up())
+                    try:
+                        from core import chrome_bridge
+                        await chrome_bridge.stop()
+                    except Exception as e:
+                        print(f"[ChromeBridge] shutdown: {e!r}")
                     self._stop_engines()
                     _exit_process(0)
                 self._keep_task(asyncio.create_task(_do_shutdown()))
+                result = outcome.unverified(
+                    "shutdown_jarvis",
+                    "shutdown was scheduled, but process exit has not yet been confirmed",
+                )
+
+            elif (name == "send_message"
+                  and str(args.get("platform") or "").strip().lower() in ("telegram", "tg")):
+                # A Telegram-originated "send this via Telegram" must use the
+                # authenticated bot chat, never open Telegram Desktop and type
+                # into an arbitrary conversation.
+                message_text = str(args.get("message_text") or "").strip()
+                if not message_text:
+                    result = outcome.failed(
+                        "send_message", "no message text was provided",
+                        platform="Telegram bot",
+                    )
+                elif not self._telegram:
+                    result = outcome.failed(
+                        "send_message", "Telegram bot transport is unavailable",
+                        platform="Telegram bot",
+                    )
+                elif getattr(self, "_telegram_source_chat", None) is None:
+                    result = outcome.failed(
+                        "send_message",
+                        "no authorized current Telegram chat is available; "
+                        "Telegram Desktop was not opened",
+                        platform="Telegram bot",
+                        to="current authorized chat",
+                    )
+                else:
+                    delivered = await self._telegram.send_text(
+                        self._telegram_source_chat, message_text
+                    )
+                    result = (
+                        outcome.done("send_message", platform="Telegram bot",
+                                     to="current authorized chat", verified=True)
+                        if delivered else
+                        outcome.failed(
+                            "send_message",
+                            "Telegram did not confirm delivery; no desktop app was opened",
+                            platform="Telegram bot",
+                            to="current authorized chat",
+                        )
+                    )
 
             elif self._action_registry.has(name):
                 # file_processor: fall back to the currently-uploaded file when none is given
@@ -1725,7 +2511,7 @@ class JarvisLive:
                 _ctx = {"player": self.ui, "speak": self.speak,
                         "response": None, "session_memory": None}
                 r = await loop.run_in_executor(None, lambda: self._action_registry.run(name, args, _ctx))
-                result = r or "Done."
+                result = outcome.normalize_result(name, r)
                 # web_search: mirror results to the on-screen content panel
                 if (name == "web_search" and r
                         and not r.startswith("No results")
@@ -1744,12 +2530,16 @@ class JarvisLive:
                         None,
                         lambda: self._plugin_registry.run(name, args, player=self.ui, session_memory=None)
                     )
-                    result = r or "Done."
+                    result = outcome.normalize_result(name, r)
                 else:
-                    result = f"Unknown tool: {name}"
+                    result = outcome.failed(name, "no tool with this name is available")
 
         except Exception as e:
-            result = f"Tool '{name}' failed: {e}"
+            result = outcome.unverified(
+                name,
+                f"the tool raised {type(e).__name__}; completion could not be "
+                f"confirmed: {e}",
+            )
             traceback.print_exc()
             self.speak_error(name, e)
 
@@ -1761,6 +2551,33 @@ class JarvisLive:
         # without it the two look identical from the outside.
         print(f"[JARVIS] 📤 {name} ({(time.monotonic() - _t_tool) * 1000:.0f} ms) "
               f"→ {str(result)[:80]}")
+
+        # If a tool generated or returned a real local file during a Telegram
+        # turn, deliver that file rather than leaving the user with a path.
+        if getattr(self, "_telegram_pending_chats", None) and getattr(self, "_telegram", None):
+            try:
+                import re as _re
+                text_result = str(result or "")
+                candidates = _re.findall(
+                    r"(?:[A-Za-z]:[\\/][^\r\n\"']+|/(?:[^ \r\n\"']+/)+[^ \r\n\"']+)",
+                    text_result,
+                )
+                for candidate in candidates:
+                    candidate = candidate.rstrip(".,);]")
+                    p = Path(candidate)
+                    if p.is_file() and p.stat().st_size <= 50 * 1024 * 1024:
+                        if str(p) not in self._telegram_recent_output_files:
+                            self._telegram_recent_output_files.append(str(p))
+                            self._telegram_recent_output_files[:] = self._telegram_recent_output_files[-20:]
+                        for chat_id in list(self._telegram_pending_chats):
+                            await self._telegram.send_file(
+                                chat_id,
+                                str(p),
+                                "Generated file",
+                                source="tool-output",
+                            )
+            except Exception as e:
+                print(f"[Telegram] File delivery failed: {type(e).__name__}: {e}")
 
         # A tool that declared itself NON_BLOCKING also says when its answer may
         # re-enter the conversation. Without this the model finishes whatever it
@@ -1779,18 +2596,30 @@ class JarvisLive:
 
     async def _send_realtime(self):
         while True:
-            msg = await self.out_queue.get()
-            # Gemini 3.x Live rejects the old realtime_input.media_chunks field
-            # (what `media=...` maps to) and closes the socket with a 1007. Send
-            # mic / phone PCM through the new `audio` field instead. Queue items
-            # are {"data": <bytes>, "mime_type": <str>} from _listen_audio and
-            # the phone relay.
-            await self.session.send_realtime_input(
-                audio=types.Blob(
-                    data=msg["data"],
-                    mime_type=msg.get("mime_type", "audio/pcm"),
+            try:
+                msg = await asyncio.wait_for(self.out_queue.get(), timeout=5.0)
+            except asyncio.TimeoutError:
+                # Live sessions can close with policy 1008 if a resumed idle
+                # session receives no realtime traffic. Send short, inaudible
+                # silence so the connection remains active without disturbing
+                # the user's conversation or speech-VAD state.
+                msg = {
+                    "data": bytes(SEND_SAMPLE_RATE // 20 * CHANNELS * 2),
+                    "mime_type": "audio/pcm",
+                }
+
+            try:
+                await self.session.send_realtime_input(
+                    audio=types.Blob(
+                        data=msg["data"],
+                        mime_type=msg.get("mime_type", "audio/pcm"),
+                    )
                 )
-            )
+            except (asyncio.CancelledError, GeneratorExit):
+                raise
+            except Exception as e:
+                print(f"[JARVIS] ⚠️  Realtime audio send failed: {e}")
+                raise
 
     async def _listen_audio(self):
         print("[JARVIS] 🎤 Mic started")
@@ -1889,25 +2718,37 @@ class JarvisLive:
             _mic_dev  = audio_devices.resolve(_mic_name, "input")
             if _mic_dev is not None:
                 print(f"[JARVIS] 🎤 Input device: {_mic_name}")
-            try:
-                _mic_stream = _open_mic(_mic_dev)
-            except Exception as _e:
-                # A device the picker listed but the driver will not open right
-                # now — exclusive mode, a webcam already in use, a virtual mic
-                # whose source went away. Chosen hardware failing must never
-                # mean the assistant cannot hear at all.
-                if _mic_dev is None:
-                    raise
-                print(f"[JARVIS] ⚠️  Mic '{_mic_name}' failed: {_e} — using default")
-                self.ui.write_log(
-                    f"SYS: Microphone '{_mic_name}' unavailable — using system default."
-                )
-                _mic_stream = _open_mic(None)
+            while True:
+                try:
+                    _mic_stream = _open_mic(_mic_dev)
+                except Exception as _e:
+                    if _mic_dev is not None:
+                        print(f"[JARVIS] ⚠️  Mic '{_mic_name}' failed: {_e} — using default")
+                        self.ui.write_log(
+                            f"SYS: Microphone '{_mic_name}' unavailable — using system default."
+                        )
+                        _mic_dev = None
+                        try:
+                            _mic_stream = _open_mic(None)
+                        except Exception as _default_e:
+                            print(f"[JARVIS] ❌ Mic: {_default_e}")
+                            await asyncio.sleep(3)
+                            continue
+                    else:
+                        print(f"[JARVIS] ❌ Mic: {_e}")
+                        await asyncio.sleep(3)
+                        continue
 
-            with _mic_stream:
-                print("[JARVIS] 🎤 Mic stream open")
-                while True:
-                    await asyncio.sleep(0.1)
+                try:
+                    with _mic_stream:
+                        print("[JARVIS] 🎤 Mic stream open")
+                        while True:
+                            await asyncio.sleep(0.1)
+                except (asyncio.CancelledError, GeneratorExit):
+                    raise
+                except Exception as _e:
+                    print(f"[JARVIS] ⚠️  Mic stream stopped: {_e} — reopening")
+                    await asyncio.sleep(3)
         except Exception as e:
             print(f"[JARVIS] ❌ Mic: {e}")
             raise
@@ -1981,6 +2822,10 @@ class JarvisLive:
                                 print("[JARVIS] 🔗 Session resumption armed")
                             self._resume_handle = _sru.new_handle
 
+                    if getattr(response, "go_away", None) is not None:
+                        print("[JARVIS] 🔄 Session rotating (GoAway) — reconnecting cleanly...")
+                        raise _ReconnectSignal(keep_context=True)
+
                     if response.data:
                         if self._interrupted:
                             pass  # discard: interrupted
@@ -2008,6 +2853,9 @@ class JarvisLive:
                             # twice AND made the avatar mouth it twice.
                             if txt and not _is_repeat_chunk(txt, out_buf):
                                 out_buf.append(txt)
+                                _live_out = " ".join(out_buf).strip()
+                                if _live_out:
+                                    self._live_target_text = _live_out
                                 # Hand the words to the mouth as they arrive, so
                                 # the avatar can form the consonants the audio
                                 # alone cannot show. Pure string work — it adds
@@ -2029,6 +2877,8 @@ class JarvisLive:
                             if self._interrupted:
                                 self._interrupted = False
                                 in_buf  = []
+                                if out_buf:
+                                    self.ui.finish_live_response(" ".join(out_buf).strip())
                                 out_buf = []
                                 self._visemes.reset()
                                 continue
@@ -2047,6 +2897,14 @@ class JarvisLive:
                             in_buf = []
 
                             full_out = " ".join(out_buf).strip()
+                            if full_out:
+                                self._live_target_text = full_out
+                                self._live_final_text = full_out
+                                if not getattr(self, "_speaking", False) and self.audio_in_queue.empty():
+                                    self.ui.finish_live_response(full_out)
+                                    self._live_target_text = ""
+                                    self._live_shown_chars = 0
+                                    self._live_final_text = ""
                             # Second line of defence: even if a repeat slips
                             # into a *fresh* buffer after a flush, never log the
                             # same answer (or a tail of it) twice in a row.
@@ -2055,7 +2913,6 @@ class JarvisLive:
                                     full_out = ""
                             if full_out:
                                 self._last_out_logged = full_out
-                                self.ui.write_log(f"{self._asst_name}: {full_out}")
                                 self._session_log.append(f"{self._asst_name}: {full_out}")
                                 if self._dashboard:
                                     asyncio.create_task(self._dashboard.broadcast({
@@ -2063,6 +2920,14 @@ class JarvisLive:
                                         "text": full_out,
                                         "ts": datetime.now().isoformat(),
                                     }))
+                                if getattr(self, "_telegram_pending_chats", None) and getattr(self, "_telegram", None):
+                                    for chat_id in list(self._telegram_pending_chats):
+                                        await self._telegram.send_text(chat_id, full_out)
+                                    self._telegram_pending_chats.clear()
+                                    self._telegram_source_chat = None
+                            elif getattr(self, "_telegram_pending_chats", None):
+                                self._telegram_pending_chats.clear()
+                                self._telegram_source_chat = None
                             out_buf = []
 
                             if self._vision_close_pending:
@@ -2084,6 +2949,8 @@ class JarvisLive:
                             function_responses=fn_responses
                         )
                         await self._flush_pending_vision()
+        except _ReconnectSignal:
+            raise
         except Exception as e:
             print(f"[JARVIS] ❌ Recv: {e}")
             traceback.print_exc()
@@ -2108,17 +2975,28 @@ class JarvisLive:
             st.start()
             return st
 
-        try:
-            stream = _open_spk(_spk_dev)
-        except Exception as _e:
-            # A chosen output that the host API accepts by name but refuses to
-            # open (exclusive mode, wrong sample rate, device asleep) must not
-            # cost the user their voice. Fall back to the default and say so.
-            if _spk_dev is None:
-                raise
-            print(f"[JARVIS] ⚠️  Output device '{_spk_name}' failed: {_e} — using default")
-            self.ui.write_log(f"SYS: Speaker '{_spk_name}' unavailable — using system default.")
-            stream = _open_spk(None)
+        while True:
+            try:
+                stream = _open_spk(_spk_dev)
+                break
+            except Exception as _e:
+                # A chosen output that the host API accepts by name but refuses
+                # to open must degrade to the default; a missing default device
+                # must not cancel the whole voice session.
+                if _spk_dev is not None:
+                    print(f"[JARVIS] ⚠️  Output device '{_spk_name}' failed: {_e} — using default")
+                    self.ui.write_log(
+                        f"SYS: Speaker '{_spk_name}' unavailable — using system default."
+                    )
+                    _spk_dev = None
+                    try:
+                        stream = _open_spk(None)
+                        break
+                    except Exception as _default_e:
+                        print(f"[JARVIS] ❌ Play: {_default_e}")
+                else:
+                    print(f"[JARVIS] ❌ Play: {_e}")
+                await asyncio.sleep(3)
 
         # Ask the device how far behind the speakers actually are, rather than
         # assuming. This is what the echo tail is sized from, so a machine with a
@@ -2146,8 +3024,18 @@ class JarvisLive:
                         and self._turn_done_event.is_set()
                         and self.audio_in_queue.empty()
                     ):
+                        # Wait for the hardware audio buffer tail so final words land with the last syllable
+                        tail_wait = max(0.0, min(0.6, getattr(self, "_play_cursor", 0.0) - time.time()))
+                        if tail_wait > 0.02:
+                            await asyncio.sleep(tail_wait)
                         self.set_speaking(False)
                         self._turn_done_event.clear()
+                        pending_txt = getattr(self, "_live_target_text", "") or getattr(self, "_live_final_text", "")
+                        if pending_txt:
+                            self.ui.finish_live_response(pending_txt)
+                            self._live_target_text = ""
+                            self._live_shown_chars = 0
+                            self._live_final_text = ""
                     continue
 
                 self.set_speaking(True)
@@ -2216,6 +3104,25 @@ class JarvisLive:
                     await asyncio.to_thread(stream.write, bytes(batch))
                 except (RuntimeError, asyncio.CancelledError):
                     break   # executor shutting down — exit cleanly
+
+                # Reveal output text in step with the audio slice just played
+                target_txt = getattr(self, "_live_target_text", "")
+                if target_txt:
+                    batch_dur = max(0.05, len(batch) / (RECEIVE_SAMPLE_RATE * 2))
+                    queued_s = (self.audio_in_queue.qsize() * 2400) / (RECEIVE_SAMPLE_RATE * 2)
+                    turn_done = bool(self._turn_done_event and self._turn_done_event.is_set())
+                    out_lvl = float(getattr(self, "_out_level", 1.0) or 0.0)
+                    pos, prefix = _next_synced_prefix(
+                        target_txt,
+                        getattr(self, "_live_shown_chars", 0),
+                        batch_dur,
+                        queued_s,
+                        turn_done=turn_done,
+                        out_level=out_lvl,
+                    )
+                    self._live_shown_chars = pos
+                    if prefix:
+                        self.ui.update_live_response(prefix)
         except Exception as e:
             print(f"[JARVIS] ❌ Play: {e}")
             raise
@@ -2545,6 +3452,9 @@ class JarvisLive:
                 )
                 if not text:
                     continue
+                if inputlock.held():
+                    print("[Dashboard] Command refused: this computer is locked")
+                    continue
                 # Wait up to 8s for session to become ready after a wake
                 for _ in range(80):
                     if self.session:
@@ -2696,13 +3606,50 @@ class JarvisLive:
     async def run(self):
         self._loop = asyncio.get_event_loop()
         self._reconnect_event = asyncio.Event()
+        try:
+            from core import chrome_bridge
+            if chrome_bridge.host_installed():
+                await chrome_bridge.start()
+        except Exception as e:
+            print(f"[ChromeBridge] Disabled: {type(e).__name__}: {e}")
+        if getattr(self, "_away_mode", None):
+            state = self._away_mode.status()
+            if state.get("active"):
+                started = self._away_mode.start()
+                modules = started.get("modules") or {}
+                chat_id = int(state.get("chat_id") or 0)
+                if chat_id and getattr(self, "_telegram", None):
+                    await self._telegram.send_text(
+                        chat_id,
+                        "JARVIS Away Mode recovered after application restart.\n"
+                        "The prior explicit activation state was restored.\n"
+                        + "\n".join(
+                            f"- {name}: {value}"
+                            for name, value in modules.items()
+                        ),
+                    )
+        if getattr(self, "_telegram", None):
+            try:
+                print(f"[Telegram] {self._telegram.start(self._loop)}")
+            except Exception as e:
+                print(f"[Telegram] Start failed: {type(e).__name__}: {e}")
 
         # ── Wire the shared core services to the interface ───────────────────
         # The confirmation gate is useless without a way to ask, and a memory
         # trim is invisible without a way to say so. Both are bound once here
         # rather than passed down through every action signature.
+        def _show_confirm_for_any_source(title: str, detail: str) -> None:
+            self.ui.show_confirm(title, detail)
+            chat_id = getattr(self, "_telegram_source_chat", None)
+            if chat_id and getattr(self, "_telegram", None):
+                self._telegram.send_text_sync(
+                    chat_id,
+                    f"CONFIRMATION REQUIRED\n{title}\n{detail}\n"
+                    "Reply /confirm to approve or /cancelconfirm to cancel.",
+                )
+
         confirm_gate.bind(
-            show = self.ui.show_confirm,
+            show = _show_confirm_for_any_source,
             hide = self.ui.hide_confirm,
             log  = self.ui.write_log,
         )
@@ -2936,7 +3883,7 @@ class JarvisLive:
                     self._conn_backoff = 0
                     continue
 
-                err_str = str(e)
+                err_str = _exception_details(e)
                 print(f"[JARVIS] Error ({type(e).__name__}): {e}")
                 traceback.print_exc()
 
@@ -2999,11 +3946,7 @@ class JarvisLive:
                     continue
 
                 # Network / timeout errors — log clearly and back off
-                is_net_err = any(k in err_str for k in (
-                    "TimeoutError", "timed out", "getaddrinfo", "CancelledError",
-                    "ConnectionRefusedError", "OSError", "Cannot connect",
-                ))
-                if is_net_err:
+                if _is_network_failure(e):
                     _conn_backoff = min(getattr(self, "_conn_backoff", 3) * 2, 60)
                     self._conn_backoff = _conn_backoff
                     self.ui.write_log(

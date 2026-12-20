@@ -112,12 +112,19 @@ class JarvisUI:
 
     @muted.setter
     def muted(self, v: bool):
-        if v != self._win._muted:
-            self._win._toggle_mute()
+        self._win._muted_sig.emit(bool(v))
 
     @property
     def current_file(self) -> str | None:
         return self._win._drop_zone.current_file()
+
+    @property
+    def security_action(self):
+        return self._win.security_action
+
+    @security_action.setter
+    def security_action(self, callback):
+        self._win.security_action = callback
 
     @property
     def on_text_command(self):
@@ -250,13 +257,27 @@ class JarvisUI:
             pass
 
     def notify_phone_connected(self) -> None:
-        self._win.notify_phone_connected()
+        self._win._phone_connected_sig.emit()
+
+    def set_hud_mood_color(self, hex_color: str) -> None:
+        """Thread-safe: transiently recolor the HUD/avatar without altering saved config."""
+        self._win._mood_color_sig.emit(str(hex_color or ""))
 
     def set_state(self, state: str):
         self._win._state_sig.emit(state)
 
     def write_log(self, text: str):
         self._win._log_sig.emit(text)
+
+    def update_live_response(self, text: str):
+        """Thread-safe: show the assistant's spoken words as a live text stream."""
+        label = str(getattr(self._win, "_assistant_name", "JARVIS")).upper()
+        self._win._live_response_sig.emit("update", label, str(text or "")[:4000])
+
+    def finish_live_response(self, text: str):
+        """Thread-safe: finish the live response block after its text has arrived."""
+        label = str(getattr(self._win, "_assistant_name", "JARVIS")).upper()
+        self._win._live_response_sig.emit("finish", label, str(text or "")[:4000])
 
     def wait_for_api_key(self):
         while not self._win._ready:
@@ -265,6 +286,13 @@ class JarvisUI:
     def show_content(self, title: str, text: str):
         """Thread-safe: display content in the panel below the HUD."""
         self._win._content_sig.emit(title[:48], text[:4000])
+
+    def show_security_alert(self, event: dict) -> None:
+        """Thread-safe Qt bridge for security monitoring events."""
+        self._win._security_alert_sig.emit(dict(event))
+
+    def open_security_center(self) -> None:
+        self._win._security_center_sig.emit()
 
     def show_code_job(self, job: dict) -> None:
         """Thread-safe: draw the coding agent's live progress in the panel."""
@@ -337,6 +365,14 @@ class JarvisUI:
         """
         self._win._image_open_sig.emit(str(path or ""), str(title or ""))
 
+    def open_image_studio(self) -> None:
+        """Thread-safe: open the Image Studio in the existing application."""
+        self._win._image_studio_open_sig.emit()
+
+    def image_studio_event(self, event: dict) -> None:
+        """Thread-safe: deliver Image Studio progress/results to its Qt surface."""
+        self._win._image_studio_event_sig.emit(dict(event or {}))
+
     def stop_video(self) -> None:
         """Thread-safe: close the video and give the HUD back to the avatar."""
         self._win._video_close_sig.emit()
@@ -371,6 +407,23 @@ class JarvisUI:
     def stop_camera_stream(self) -> None:
         """Thread-safe: stop the live camera feed."""
         self._win.stop_camera_stream()
+
+    def set_camera_stream(self, active: bool) -> None:
+        """Thread-safe: show or hide the center HUD camera canvas without opening a second capture."""
+        self._win._cam_stream_sig.emit(bool(active))
+
+    def push_camera_frame(self, img_bytes: bytes) -> None:
+        """Thread-safe: push an annotated JPEG frame onto the center HUD camera canvas."""
+        if img_bytes:
+            self._win._cam_frame_sig.emit(bytes(img_bytes))
+
+    def highlight_screen_targets(self, items: list[dict]) -> None:
+        """Thread-safe: draw glowing HUD highlight boxes over screen icons/buttons/text."""
+        self._win._highlight_sig.emit(list(items or []))
+
+    def clear_screen_highlights(self) -> None:
+        """Thread-safe: clear any active desktop screen highlights."""
+        self._win._highlight_sig.emit([])
 
     @property
     def assistant_name(self) -> str:

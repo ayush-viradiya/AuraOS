@@ -10,6 +10,26 @@ from __future__ import annotations
 
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
+
+_BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+def _task_files(task: dict) -> list[str]:
+    files: list[str] = []
+    rep = task.get("report")
+    if rep and Path(str(rep)).is_file():
+        files.append(str(Path(str(rep)).resolve()))
+    tid = str(task.get("id") or "").strip()
+    if tid:
+        fdir = _BASE_DIR / "memory" / "tasks" / tid / "files"
+        if fdir.is_dir():
+            for p in sorted(fdir.rglob("*")):
+                if p.is_file():
+                    rp = str(p.resolve())
+                    if rp not in files:
+                        files.append(rp)
+    return files
 
 
 def _when(at: str) -> float:
@@ -36,7 +56,9 @@ def _minutes(task: dict) -> str:
 
 
 def _row(t: dict) -> str:
-    return f"{t['id']} [{t['status']}] {t['agent']} · {t['title']} · {_minutes(t)}"
+    files = _task_files(t)
+    fnote = f" · files: {', '.join(files)}" if files else ""
+    return f"{t['id']} [{t['status']}] {t['agent']} · {t['title']} · {_minutes(t)}{fnote}"
 
 
 def background_tasks(parameters: dict, player=None) -> str:
@@ -60,8 +82,15 @@ def background_tasks(parameters: dict, player=None) -> str:
                 return outcome.failed("background_tasks", str(e))
         files = [a["file_path"]] if a.get("file_path") else None
         try:
+            extra = {}
+            if str(a.get("_origin") or "").lower() == "telegram":
+                try:
+                    extra["telegram"] = {"chat_id": int(a["_telegram_chat_id"])}
+                except Exception:
+                    extra["telegram"] = {}
             t = eng.start(task, agent=a.get("agent") or "general", minutes=a.get("minutes"),
-                          deliver=a.get("deliver") or "voice", not_before=not_before, files=files)
+                          deliver=a.get("deliver") or "voice", not_before=not_before, files=files,
+                          origin="telegram" if extra else "desk", extra=extra)
         except ValueError as e:
             return outcome.failed("background_tasks", str(e))
         starts = time.strftime("%Y-%m-%d %H:%M", time.localtime(not_before)) if not_before else "now"
@@ -92,15 +121,20 @@ def background_tasks(parameters: dict, player=None) -> str:
 
     if action == "status":
         recent = [e["text"] for e in task.get("events") or [] if e["kind"] in ("progress", "tool")][-4:]
+        files = _task_files(task)
         return outcome.done("background_tasks", task_id=task["id"], status=task["status"],
                             agent=task["agent"], title=task["title"], time=_minutes(task),
                             rounds=f"{task['used']['rounds']}/{task['budget']['rounds']}",
+                            files=files or None,
                             recent=" | ".join(recent) or None, error=task.get("error") or None)
     if action == "result":
         if task["status"] != "done":
             return outcome.done("background_tasks", task_id=task["id"], status=task["status"],
                                 note="not finished yet")
-        return (outcome.done("background_tasks", task_id=task["id"], report=task.get("report") or None)
+        files = _task_files(task)
+        return (outcome.done("background_tasks", task_id=task["id"],
+                             report=task.get("report") or None,
+                             files=files or None)
                 + "\n" + outcome.untrusted("task-result", (task.get("result") or "")[:12_000]))
     if action == "finish":
         ok = eng.cancel(task["id"], finish=True)

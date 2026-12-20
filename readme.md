@@ -1,9 +1,12 @@
-# ⚙️ MARK LVII (57)
-### The Ultimate Cross-Platform Personal AI Assistant — By FatihMakes
+<p align="center">
+  <img src="assets/aura_os_logo.jpg" alt="Aura OS Logo" width="180" />
+</p>
 
-> 📺 **[Watch the full setup video on YouTube](https://www.youtube.com/@FatihMakes)**
+# ⚡ AURA OS
+### Ayush's Unified Responsive Assistant — Real-Time Voice, Vision & Autonomous Desktop AI
+**Maintained & Extended by [Ayush Viradiya](https://github.com/ayush-viradiya)** *(originally based on [Mark-LVII](https://github.com/FatihMakes/Mark-LVII) under CC BY-NC 4.0)*
 
-A real-time voice AI that can hear, see, speak, and control your computer — on any OS. Supports Windows, macOS, and Linux. Built on the Gemini Live API for native audio streaming, delivering zero subscriptions and total digital autonomy.
+A real-time voice & vision AI that can hear, see, speak, and control your computer — on Windows, macOS, and Linux. Built on the Gemini Live API with local Ollama (`qwen2.5:3b`) / Groq fallback, Telegram Mission Control, smart WhatsApp auto-reply, Workspace Director 2.0, and WASAPI system-audio ears.
 
 ---
 
@@ -147,8 +150,55 @@ It's not just an assistant — it's an extension of your digital life.
 
 ## 🆕 What's New in Mark LVII
 
-No new dependency. Everything below is built from what the app already had: the
-Gemini ladder, the DuckDuckGo search the web tool already used, and PyQt.
+No new Python dependency. The features below use the app's existing libraries;
+Image Studio also connects directly to Cloudflare Workers AI.
+
+### 🎨 Image Studio
+
+Generate images, edit or vary a selected image, add up to four references, and
+browse/export results from the Image Studio button or by voice. The studio uses
+only `@cf/black-forest-labs/flux-2-klein-4b`; it never falls back to another
+model or paid provider. Generation runs in a worker, preserves source images,
+and stores local history under `memory/image_studio/` (excluded from Git).
+Images shared in Telegram are described using the existing vision-capable
+file processor and copied into the local Image Studio references folder for
+follow-up edit/reference requests in that Telegram chat. Desktop image uploads
+also trigger a grounded visual description. Ask JARVIS to "send the selected
+image to Telegram" to deliver it to the current or most recently authorized
+Telegram chat; the bot must be connected.
+
+Use a **Cloudflare Workers Free** account. Workers AI includes 10,000 Neurons
+per day on the Free plan; requests beyond the free allocation fail rather than
+upgrading. Actual account-wide usage is shared with any other Workers AI
+activity and is not exposed by JARVIS, so the studio displays only its own
+conservative local estimate and stops at 9,000 estimated Neurons. No daily
+image count is guaranteed.
+
+Create a Cloudflare API token with only the account-level **Workers AI Read**
+and **Workers AI Edit** permissions, then set these Windows user environment
+variables and restart JARVIS:
+
+```powershell
+$accountId = "<your-32-character-account-id>"
+$secureToken = Read-Host "Cloudflare Workers AI token" -AsSecureString
+$tokenPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureToken)
+try {
+    $token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($tokenPointer)
+    [Environment]::SetEnvironmentVariable("CF_ACCOUNT_ID", $accountId, "User")
+    [Environment]::SetEnvironmentVariable("CF_API_TOKEN", $token, "User")
+} finally {
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($tokenPointer)
+    Remove-Variable token -ErrorAction SilentlyContinue
+}
+```
+
+Do not paste tokens into chat or source files. Image generation remains
+unavailable until both variables are configured. From the studio, enter a
+prompt and choose **GENERATE**; select a saved result and use **EDIT SELECTED**
+or **VARIATION** for image-to-image operations. Editing always saves a new
+version.
+Model edits can vary; exact text, logos, and transparent background removal
+are not guaranteed.
 
 ### 🧵 Background tasks
 
@@ -834,6 +884,37 @@ python main.py
 
 ---
 
+## 📱 Telegram Remote Setup
+
+MARK LVII uses a Telegram BotFather bot as a remote interface to the existing
+Live session, action registry, memory, file processor and background-task engine.
+It uses Telegram long polling; no public webhook or cloud server is required.
+
+1. In Telegram, open `@BotFather`, run `/newbot`, and copy the bot token.
+2. Start MARK LVII.
+3. Open `⚙` → `PLUGIN SETTINGS` → `TELEGRAM REMOTE`.
+4. Paste the bot token and enter your Telegram numeric user ID.
+5. Optionally enter a chat ID in `Authorized chat IDs`.
+6. Click **TEST BOT TOKEN**. A successful test displays the bot's Telegram username.
+7. Save, then restart MARK LVII and open the bot and send `/start`.
+
+To find your numeric Telegram user ID, send a message to the bot before adding
+the allowlist. It will reject the message and report the ID needed for
+`Authorized Telegram user IDs`. Bot tokens and authorized IDs are stored locally
+through MARK LVII's existing configuration manager.
+
+Supported remote operations include natural-language text, uploaded images,
+documents, voice messages, audio and video, desktop screenshots, background
+tasks, task status/cancellation and `/stop`. Dangerous confirmations use
+`/confirm` and `/cancelconfirm`. Telegram access is denied unless at least one
+authorized user or chat ID is configured.
+
+Do not share the bot token or add an allowlist ID from an untrusted account.
+Long-polling is started only while MARK LVII is running; close Telegram and the
+application remains under local control.
+
+---
+
 ## 🗂️ Project Structure
 
 ```
@@ -1023,3 +1104,21 @@ Engineered by a developer building a real-world JARVIS-style assistant.
 | --- | --- |
 | YouTube | [@FatihMakes](https://www.youtube.com/@FatihMakes) |
 | Instagram | [@fatihmakes](https://www.instagram.com/fatihmakes) |
+
+---
+
+## 🚀 Extended Capabilities & Setup Guide
+
+### Key Upgraded Modules
+- **Telegram Mission Control (`core/telegram.py`):** Auto-synced BotFather menu (`setMyCommands`), persistent quick-control bar (`/bar`, `/start`), interactive inline decks (`/deck`, `/remote`), live screen stream (`/watch`), running app switcher (`/apps`), process killer (`/top`), smart file finder + auto-PDF beam (`/grab`), clipboard bridge (`/clip`, `/getclip`), voice-note replies (`/voice`), one-tap confirmation cards (`core/confirm.py`), and proactive low-battery / finished-report alerts.
+- **WhatsApp Desktop Assistant (`plugins/whatsapp.py`):** Reliable contact search & message sending, live screen watcher (`watch` / `check`) with group-chat restriction, duplicate/typing-indicator filtering, live weather/web lookup, urgent Telegram escalation, and automatic Welcome-Back Briefing (`summary`).
+- **Workspace Director 2.0 (`plugins/workspace_director.py`):** Respects explicit drive paths (e.g. `D:/MyApp`), opens a new VS Code window on the left with live incremental code writing, launches a local dev server, opens Chrome on the right, and supports preset modes (`coding`, `study`, `research`, `media`).
+- **System Audio Copilot (`plugins/system_audio_copilot.py`):** Captures system playback via `pyaudiowpatch` WASAPI loopback (works even with Bluetooth earbuds) and extracts structured `Lecture_Notes_*.md` + reminders (`extract_notes`).
+- **Screen Co-Pilot & Vision (`plugins/screen_copilot.py`, `plugins/screen_vision.py`):** Hybrid UIA + Vision targeting with local UIA fallback when offline or out of quota.
+- **Smart Clipboard, Night-Shift & Rewind (`plugins/smart_clipboard.py`, `plugins/night_shift.py`, `plugins/laptop_rewind.py`):** Multi-copy synthesis (`synthesize`), content-aware file renaming (`smart_rename`), morning/study routines (`morning_routine`, `study_routine`), and file-system + clipboard timeline recall.
+- **Zero-Stall Multi-Provider Fallback (`core/gemini.py`):** Supports Gemini + local **Ollama** (e.g. `qwen2.5:3b`) or **Groq** sidecar fallback with automatic cooldown on quota/unreachable endpoints.
+
+### Quick Security Checklist Before Pushing to GitHub
+1. **Never commit** `config/api_keys.json`, `config/mcp_servers.json`, `config/certs/`, `memory/*.json`, `memory/*.sqlite3*`, `memory/tasks/`, `cloud_state/`, or `uploads/` (all excluded in `.gitignore`).
+2. **Verify staged files** with `git status -s` before every commit.
+3. **Run the test suite** with `python -m pytest -q` to verify all actions, plugins, and core modules pass.
