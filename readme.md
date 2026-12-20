@@ -157,22 +157,25 @@ pip install -r requirements.txt
 2. **Telegram Bot (Optional — Needed for Phone Remote Control):**
    - Open Telegram and search for **@BotFather**.
    - Send `/newbot`, choose a name (e.g. `Aura OS Remote`) and username (ending in `bot`), and copy the **Bot Token** (`123456:ABC...`).
-   - Search for **@userinfobot** on Telegram, tap Start, and copy your numeric **Id** (e.g. `7991217522`).
+   - Search for **@userinfobot** on Telegram, tap Start, and copy your numeric **Id** (e.g. `123456789`).
 3. **Groq API Key (Optional — Ultra-Fast Free Cloud Backup):**
    - Visit [console.groq.com](https://console.groq.com), create a free API key (`gsk_...`).
 
 ---
 
 ### Step 5: Launch & Configure Aura OS
+> **Note for Fresh Installs:** You will not see `config/api_keys.json`, `memory/*.db`, `logs/`, or `reports/` in the cloned folder — **this is intentional.** Aura OS automatically generates these files and folders on first launch and when you save your settings.
+
 Start Aura OS with:
 ```powershell
 python main.py
 ```
 
-1. **First-Time Setup Screen:** Paste your **Gemini API Key** and click **Save**.
+1. **First-Time Setup Screen:** On a fresh install, Aura OS boots straight to the setup screen. Paste your **Gemini API Key** and click **Save** (this automatically creates `config/api_keys.json` with your key protected locally).
 2. **Connect Backup AI (Optional):** Click **⚙ PROVIDERS** → under **Sidecar**, choose **Ollama (`qwen2.5:3b`)** or **Groq**, select **After Gemini**, click **Test** → **Save**.
 3. **Connect Telegram Remote (Optional):** Click **⚙ PLUGIN SETTINGS → Telegram Remote**, paste your **Bot Token** and **Authorized User ID**, enable it, and save.
-4. **Verify Everything Works:**
+4. **Restart & Verify Everything Works:**
+   - Restart `python main.py` if you changed Telegram or Provider settings.
    - Say *"Hello Aura, check my system health"* on your mic.
    - Open your Telegram bot and send **`/start`** or **`/deck`**.
 
@@ -207,7 +210,7 @@ python main.py
 ## 🔒 Security & Privacy Guarantee
 
 - **100% Local Control:** Your API keys, memories, timeline, and screenshots stay strictly on your machine.
-- **Zero Accidental Leaks:** `.gitignore` automatically blocks `config/api_keys.json`, `config/mcp_servers.json`, `config/certs/`, `uploads/`, `cloud_state/`, `memory/*.json`, and `memory/*.sqlite3*`.
+- **Zero Accidental Leaks:** `.gitignore` automatically blocks `config/api_keys.json`, `config/mcp_servers.json`, `config/certs/`, `uploads/`, `cloud_state/`, `memory/*.json`, `memory/*.sqlite3*`, and `reports/`.
 - **Human Confirmation Gate:** Irreversible actions never run silently without your explicit approval.
 
 ---

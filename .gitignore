@@ -25,6 +25,7 @@ memory/*.txt
 memory/chat_history.jsonl
 memory/image_studio/
 memory/tasks/
+reports/
 cloud_state/
 uploads/
 macros/
