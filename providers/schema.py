@@ -271,12 +271,13 @@ def _tier_of(decl: Any, core_names: Sequence[str]) -> int:
 
 def budget(decls: Sequence[Any], max_tools: int | None = None,
            max_chars: int | None = None,
-           core_names: Sequence[str] = CORE_TOOLS) -> list[Any]:
+           core_names: Sequence[str] = CORE_TOOLS, *, preferred: str = "") -> list[Any]:
     """The declarations an engine should actually be given.
 
     Both limits `None` returns the input unchanged — same objects, same order.
     That is the Gemini path, and it has to stay identical to what ships today.
 
+    A specific turn may reserve one slot for its preferred tool.
     Otherwise core tools are kept first, in the order of `core_names` so the
     most load-bearing survive a very tight budget, and extras fill whatever is
     left in their original order. Whichever limit bites first stops the filling.
@@ -305,7 +306,8 @@ def budget(decls: Sequence[Any], max_tools: int | None = None,
         i, d = item
         name = (d.get("name", "") if isinstance(d, dict)
                 else (getattr(d, "name", "") or ""))
-        return (_tier_of(d, core_names), order.get(name, 10_000), i)
+        tier = -1 if preferred and name == preferred else _tier_of(d, core_names)
+        return (tier, order.get(name, 10_000), i)
 
     # Compact BEFORE fitting, so a brief that halves a declaration buys room
     # for another tool rather than just making the same set smaller.

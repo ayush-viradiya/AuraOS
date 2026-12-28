@@ -34,16 +34,16 @@ THE DEADLOCK THIS FILE IS SHAPED AROUND
     off work as a task, return. Nothing that main.py awaits ever waits for the
     model.
 
-NO LANGUAGE LOGIC ANYWHERE IN THIS FILE
-    Not a keyword, not a greeting, not a locale check. What language the
-    assistant speaks is decided by the system prompt and the model, exactly as
-    it is on Gemini. The STT is asked to detect rather than told what to expect,
-    and the transcript is passed through without being inspected.
+SPEECH HOOKS
+    The recognizer detects language. Interpretation of corrections belongs to
+    core.conversation and core.live_session. Only microphone input goes through
+    the speech hooks, never screenshots, alerts or tool results.
 """
 from __future__ import annotations
 
 import asyncio
 import json
+from collections import deque
 import re
 import sys
 import time
@@ -83,6 +83,7 @@ _VAD_MAX_TURN_S = 30.0     # a runaway stream is flushed rather than kept for ev
 _VAD_FLOOR_MARGIN = 3.5    # speech is this many times the measured noise floor
 _VAD_ABSOLUTE_MIN = 0.006  # ...and never below this, so a silent room's own
                            # floor of near-zero cannot make hiss into speech
+_PREVIEW_SECONDS = 1.8     # one bounded local pass per long utterance
 
 # ── Stopping a model that will not stop ──────────────────────────────────────
 # Gemini Live ends a turn itself. A chat API does not: every tool result is a
@@ -107,7 +108,8 @@ class PipelineEngine:
     """STT -> LLM -> TTS, wearing the Live session's interface."""
 
     def __init__(self, llm, stt=None, tts=None, *, config=None,
-                 log=None, history_chars: int = _DEFAULT_HISTORY_CHARS):
+                 log=None, history_chars: int = _DEFAULT_HISTORY_CHARS,
+                 on_speech=None, on_partial=None, on_turn_end=None):
         self._llm = llm
         self._stt = stt
         self._tts = tts
@@ -137,6 +139,7 @@ class PipelineEngine:
         self._system = ""
         self._tools: Optional[list] = None
         self._declarations: list = []
+        self._route_candidates = []
         if config is not None:
             self._read_config(config)
 
@@ -154,15 +157,30 @@ class PipelineEngine:
         self._done_calls: dict[str, str] = {}
         self._pending_sigs: dict[str, str] = {}
         self._rounds = 0
-        # Something arrived while a generation was running and still needs an
-        # answer once that one is finished.
-        self._followup = False
+        # Insert queued inputs only after the preceding tool exchange is complete.
+        self._pending_turns = deque()
+        # Final corrections can arrive before all parallel tool receipts.
+        # Keep them out of the provider's tool exchange until it is complete.
+        self._steering: list[str] = []
+        self._cut_tool_turn = False
+        self._interrupt_epoch = 0
+        self._reply_epoch = 0
+
+        self.on_speech = on_speech
+        self.on_partial = on_partial
+        self.on_turn_end = on_turn_end
+        self._stt_lock = asyncio.Lock()
+        self._preview_task = None
+        self._preview_sent = False
+        self._utterance = 0
+        self._finalizing = 0
+        self._speech_ready = asyncio.Event()
+        self._speech_ready.set()
         self._mic: list[bytes] = []
         self._mic_bytes = 0
         # Turn detection state. `auto_turn` is off unless something switches it
         # on, so push-to-talk keeps behaving exactly as it does today.
         self.auto_turn = False
-        self._on_turn_end = None          # set by main.py: what to do on a flush
         self._vad_floor = _VAD_ABSOLUTE_MIN
         self._vad_speech_ms = 0.0
         self._vad_quiet_ms = 0.0
@@ -183,10 +201,38 @@ class PipelineEngine:
             if fd:
                 decls.extend(fd)
 
+        self._base_system = self._system
+        self._apply_tools(decls)
+        kept, total = len(self._declarations), len(decls)
+        if kept < total and self.caps.get("tools"):
+            self._log(f"SYS: Selecting from {total} tools per turn (initially {kept}).")
+            self._route_candidates = decls
+            self._route_index = []
+            for decl in decls:
+                if isinstance(decl, dict):
+                    self._route_index.append(decl)
+                else:
+                    self._route_index.append({"name": decl.name, "description": decl.description})
+
+    def _route_turn(self, content) -> None:
+        from core.tool_router import followup_context, preferred_tool, select_tools
+
+        query = content if isinstance(content, str) else " ".join(
+            p.get("text", "") for p in content if p.get("type") == "text"
+        )
+        context = followup_context(query, self._history[-13:-1])
+        ranked = select_tools(self._route_index, query, context_text=context, max_tools=None)
+        # Keep original declarations (including SDK schemas) for conversion.
+        originals = {id(key): decl for key, decl in zip(self._route_index, self._route_candidates)}
+        self._apply_tools([originals[id(key)] for key in ranked], preferred=preferred_tool(query))
+
+    def _apply_tools(self, decls, *, preferred="") -> None:
+        self._system = self._base_system
         self._declarations = schema.budget(
             decls,
             max_tools=self.caps.get("max_tools"),
             max_chars=self.caps.get("max_tool_chars"),
+            preferred=preferred,
         )
         fmt = self.caps.get("tool_format")
         if not self.caps.get("tools") or not self._declarations:
@@ -201,12 +247,6 @@ class PipelineEngine:
             self._tools = None
         else:
             self._tools = schema.convert(self._declarations, fmt)
-
-        kept, total = len(self._declarations), len(decls)
-        if kept < total:
-            self._log(f"SYS: {kept} of {total} tools declared "
-                      f"({schema.payload_size(self._declarations):,} chars) — "
-                      f"this model's budget.")
 
     def tool_names(self) -> list[str]:
         """What the model was actually offered. main.py uses this to decide what
@@ -245,9 +285,8 @@ class PipelineEngine:
     async def send_realtime_input(self, *, audio) -> None:
         """Microphone PCM. Buffered until the turn ends; recognised then.
 
-        Nothing is sent anywhere while the user is still speaking. With no STT
-        configured the bytes are dropped rather than accumulated, so text-only
-        operation does not grow a buffer nobody will ever read.
+        Optional interim recognition is strictly local. With no recognizer
+        configured, drop audio rather than accumulating an unused buffer.
         """
         if self._stt is None or self._closed:
             return
@@ -258,6 +297,50 @@ class PipelineEngine:
         self._mic_bytes += len(data)
         if self.auto_turn:
             await self._watch_for_turn_end(data)
+        if self.on_partial and not self._preview_sent and self._mic_bytes:
+            self._maybe_preview()
+
+    def _maybe_preview(self) -> None:
+        """Preview a prefix once. No interim audio is sent to API providers."""
+        from . import audio
+
+        if self.auto_turn and not self._vad_started:
+            return
+        if self._mic_bytes < _PREVIEW_SECONDS * audio.MIC_RATE * audio.SAMPLE_WIDTH:
+            return
+        self._preview_sent = True
+        if self._finalizing or self._stt_lock.locked() or self._busy():
+            return
+        from .stt_whisper import WhisperSTT
+        if not isinstance(self._stt, WhisperSTT) or self._stt.backend != "local":
+            return
+        self._preview_task = asyncio.create_task(
+            self._preview(b"".join(self._mic), audio.MIC_RATE, self._utterance, self.on_partial)
+        )
+
+    async def _preview(self, pcm, sample_rate, utterance, callback):
+        try:
+            async with self._stt_lock:
+                if utterance != self._utterance or callback is not self.on_partial:
+                    return
+                # Whisper learns the conversation language from final speech.
+                # A short speculative prefix must not switch the TTS voice.
+                previous = self._stt.detected_language
+                try:
+                    text = (await self._stt.transcribe(pcm, sample_rate)).strip()
+                finally:
+                    self._stt.detected_language = previous
+            if (text and utterance == self._utterance and callback is self.on_partial
+                    and not self._busy()):
+                callback(text)
+        except Exception as exc:
+            self._log(f"SYS: Local speech preview unavailable ({type(exc).__name__}).")
+
+    def _invalidate_preview(self):
+        # Cancelling an asyncio.to_thread call wouldn't stop its native worker.
+        # Discard late output and serialize final recognition with that worker.
+        self._utterance += 1
+        self._preview_sent = False
 
     async def _watch_for_turn_end(self, frame: bytes) -> None:
         """Decide from the audio whether the user has finished speaking."""
@@ -281,6 +364,12 @@ class PipelineEngine:
 
         threshold = max(self._vad_floor * _VAD_FLOOR_MARGIN, _VAD_ABSOLUTE_MIN)
 
+        max_bytes = int(_a.MIC_RATE * _VAD_MAX_TURN_S) * _a.SAMPLE_WIDTH
+        if self._mic_bytes >= max_bytes and (self._vad_started or rms >= threshold):
+            self._reset_vad()
+            await self.flush_microphone()
+            return
+
         if rms >= threshold:
             self._vad_speech_ms += ms
             self._vad_quiet_ms = 0.0
@@ -299,17 +388,26 @@ class PipelineEngine:
             return
 
         self._vad_quiet_ms += ms
-        max_bytes = int(_a.MIC_RATE * _VAD_MAX_TURN_S) * _a.SAMPLE_WIDTH
-        if self._vad_quiet_ms >= _VAD_SILENCE_MS or self._mic_bytes >= max_bytes:
+        if self._vad_quiet_ms >= _VAD_SILENCE_MS:
             self._reset_vad()
             await self.flush_microphone()
+
+    def set_auto_turn(self, enabled: bool) -> None:
+        """Do not mix buffered audio from different microphone modes."""
+        if self.auto_turn != enabled:
+            self.auto_turn = enabled
+            self._invalidate_preview()
+            self._reset_vad()
+            self._mic.clear()
+            self._mic_bytes = 0
 
     def _reset_vad(self) -> None:
         self._vad_speech_ms = 0.0
         self._vad_quiet_ms = 0.0
         self._vad_started = False
 
-    async def send_client_content(self, *, turns, turn_complete: bool = True) -> None:
+    async def send_client_content(self, *, turns, turn_complete: bool = True,
+                                  user_text: bool = False) -> None:
         """A user turn: text, an image, or both. Starts a generation."""
         if self._closed:
             return
@@ -334,14 +432,86 @@ class PipelineEngine:
         # the MICROPHONE heard and nothing else, so injected text never appears
         # there. The engine matches it — the transcript is emitted where speech
         # is actually recognised, in `flush_microphone`.
+        if user_text and isinstance(content, str):
+            self._submit_user(content, mic=False)
+        else:
+            self._submit(content)
+
+    def _busy(self):
+        return bool(self._awaiting or (self._gen and not self._gen.done()))
+
+    def superseded(self, call_id: str) -> bool:
+        """Guard a tool emitted before a correction but still awaiting dispatch.
+
+        The consumer may read the event after the live revision has changed.
+        Use the engine's original outstanding IDs until each receipt arrives.
+        """
+        return call_id in self._awaiting and bool(self._steering or self._cut_tool_turn)
+
+    def _submit(self, content, heard="", user_text=False):
+        if self._closed:
+            return
+        if self._busy():
+            self._pending_turns.append((content, heard, user_text))
+            return
+        self._begin_turn(content, heard, user_text)
+
+    def _speech_content(self, text):
+        from core.conversation import user_request
+
+        if self.on_speech:
+            try:
+                override = self.on_speech(text)
+                if isinstance(override, str) and override.strip():
+                    return override
+            except Exception as exc:
+                self._log(f"SYS: Live speech hook unavailable ({type(exc).__name__}).")
+        return user_request(text)
+
+    def _submit_user(self, text, *, mic):
+        """React to explicit edits now. Bind other requests to their own turns."""
+        if self.on_speech and self._busy() and not self._cut_tool_turn:
+            from core.live_session import is_steering
+            if is_steering(text):
+                # This is still the same user turn. Keep already-completed
+                # calls cached so an amended plan cannot replay them.
+                content = self._speech_content(text)
+                if mic:
+                    self._queue.put_nowait(Msg.heard(text))
+                if self._awaiting:
+                    self._steering.append(content)
+                else:
+                    self._history.append({"role": "user", "content": content})
+                    self._start_generation()
+                return
+        self._submit(text, heard=text if mic else "", user_text=True)
+
+    def _begin_turn(self, content, heard, user_text):
+        if user_text:
+            content = self._speech_content(content)
+        if heard:
+            self._queue.put_nowait(Msg.heard(heard))
         self._history.append({"role": "user", "content": content})
         self._done_calls.clear()
         self._rounds = 0
-        self._queue_generation()
+        self._gen = asyncio.create_task(self._generate())
+
+    def _next_turn(self):
+        # The receiver may still be processing the preceding turn_end event.
+        # Clear live context here before committing another queued request.
+        if self.on_turn_end and not self._closed:
+            try:
+                self.on_turn_end()
+            except Exception as exc:
+                self._log(f"SYS: Live turn cleanup unavailable ({type(exc).__name__}).")
+        if self._pending_turns and not self._closed:
+            self._begin_turn(*self._pending_turns.popleft())
 
     async def send_tool_response(self, *, function_responses) -> None:
         """Tool results. Returns immediately — see the module docstring."""
         if self._closed:
+            return
+        if not self._awaiting:
             return
         started = self._timing.get("tool_at")
         if started:
@@ -350,6 +520,8 @@ class PipelineEngine:
                 sorted(set(self._awaiting.values()))) or ""
         for fr in function_responses or []:
             call_id = str(getattr(fr, "id", "") or "")
+            if call_id not in self._awaiting:
+                continue
             name = str(getattr(fr, "name", "") or self._awaiting.get(call_id, ""))
             payload = getattr(fr, "response", None)
             if isinstance(payload, dict) and "result" in payload:
@@ -367,7 +539,13 @@ class PipelineEngine:
 
         # Only ask the model again once every call it made has an answer.
         if not self._awaiting:
-            self._start_generation()
+            if self._cut_tool_turn:
+                self._cut_tool_turn = False
+                self._next_turn()
+            else:
+                self._history.extend({"role": "user", "content": text} for text in self._steering)
+                self._steering.clear()
+                self._start_generation()
 
     async def receive(self) -> AsyncIterator[Msg]:
         while True:
@@ -378,6 +556,9 @@ class PipelineEngine:
 
     async def close(self) -> None:
         self._closed = True
+        self._invalidate_preview()
+        if self._preview_task and not self._preview_task.done():
+            self._preview_task.cancel()
         if self._gen and not self._gen.done():
             self._gen.cancel()
         await self._queue.put(None)
@@ -404,50 +585,54 @@ class PipelineEngine:
 
     # ── interruption ─────────────────────────────────────────────────────────
     def interrupt(self) -> None:
-        """Stop the current generation. Called when the user talks over it.
-
-        The generation is cancelled but the history is left as it is: whatever
-        was already said was heard, and deleting it would make the assistant
-        deny having said something the user is replying to.
-        """
+        """Called on the voice loop. Close even a cancelled turn with a playback boundary."""
+        if self._closed:
+            return
+        self._interrupt_epoch += 1
+        self._reply_epoch += 1
+        self._invalidate_preview()
+        self._mic.clear()
+        self._mic_bytes = 0
+        self._reset_vad()
+        self._pending_turns.clear()
+        self._steering.clear()
+        self._cut_tool_turn = bool(self._awaiting)
         if self._gen and not self._gen.done():
             self._gen.cancel()
-
-    # ── generation ───────────────────────────────────────────────────────────
-    def _queue_generation(self) -> None:
-        """Answer this, after whatever is already being answered.
-
-        The first version cancelled the generation in flight. That is right for
-        a person talking over the assistant — and `interrupt()` is what does
-        that — but `send_client_content` is ALSO how a background monitor drops
-        a GPU alert into the conversation, and it fired while the assistant was
-        halfway through answering something else. The answer in progress was
-        cancelled and replaced by a reply about the graphics card.
-
-        Nothing that arrives this way is urgent enough to destroy an answer the
-        user is waiting for. It waits its turn.
-        """
-        if self._gen and not self._gen.done():
-            self._followup = True
-            return
-        self._gen = asyncio.create_task(self._generate())
+        self._gen = None
+        # main.py discards output up to this marker. Pending tool calls still
+        # need matching results so the conversation remains valid.
+        self._queue.put_nowait(Msg.turn_end(interrupted=True))
 
     def _start_generation(self) -> None:
-        """Generate now, replacing anything running. Only used where the
-        conversation genuinely moved on — a tool result completing the turn."""
+        """Replace the reply after tool receipts or an in-turn amendment.
+
+        A streaming provider can swallow cancellation. Invalidate its events
+        without invalidating a second speech recognition queued behind this one.
+        """
+        self._reply_epoch += 1
         if self._gen and not self._gen.done():
             self._gen.cancel()
         self._gen = asyncio.create_task(self._generate())
 
     async def _generate(self) -> None:
+        epoch = self._reply_epoch
         said: list[str] = []
         calls: list[FunctionCall] = []
         t0 = time.monotonic()
         first_word = None
         thinking = _ReasoningFilter()
         pending = ""            # visible text not yet a whole sentence
+        prompt_tools = self.caps.get("tool_format") == "prompt"
         try:
+            # The tool may have completed a moment before the user's spoken
+            # correction was recognized. Avoid a round trip for the old plan.
+            await self._speech_ready.wait()
+            if self._route_candidates and self._history and self._history[-1]["role"] == "user":
+                self._route_turn(self._history[-1]["content"])
             async for ev in self._llm.chat(self._messages(), self._tools):
+                if epoch != self._reply_epoch:
+                    return
                 if ev.get("text"):
                     visible = thinking.feed(ev["text"])
                     if visible and first_word is None:
@@ -462,33 +647,42 @@ class PipelineEngine:
                     # log. Sentences join back together correctly, and they are
                     # also the unit the voice synthesises, so speech now starts
                     # at the first full stop instead of at the end of the reply.
-                    ready, pending = _take_sentences(pending)
+                    # A prompt-only provider encodes actions as JSON. Hold a
+                    # possible call until it can be parsed, even across chunks.
+                    ready, pending = ([], pending) if prompt_tools and "{" in pending else _take_sentences(pending)
                     for sentence in ready:
                         said.append(sentence)
                         await self._emit(Msg.said(sentence))
                         await self._speak(sentence)
+                        if epoch != self._reply_epoch:
+                            return
                 if ev.get("tool_calls"):
                     calls.extend(ev["tool_calls"])
 
+            if epoch != self._reply_epoch:
+                return
             pending += thinking.flush()
+            if prompt_tools and not calls:
+                parsed = _parse_prompt_call(pending, set(self.tool_names()))
+                if parsed:
+                    calls, pending = [parsed], ""
             if pending.strip():
                 said.append(pending.strip())
                 if first_word is None:
                     first_word = time.monotonic() - t0
                 await self._emit(Msg.said(pending.strip()))
                 await self._speak(pending.strip())
+                if epoch != self._reply_epoch:
+                    return
             if thinking.hid:
                 self._timing["thought"] = thinking.hid
 
             text = " ".join(said)
 
-            # A prompt-mode model answers with JSON instead of a tool-call field.
-            if not calls and self.caps.get("tool_format") == "prompt":
-                parsed = _parse_prompt_call(text, set(self.tool_names()))
-                if parsed:
-                    calls, text = [parsed], ""
-
             if calls:
+                await self._speech_ready.wait()
+                if epoch != self._reply_epoch:
+                    return
                 self._rounds += 1
 
                 # A call this turn has already made is answered from what it
@@ -496,8 +690,13 @@ class PipelineEngine:
                 # application is never launched twice — which is the difference
                 # between a wasted round trip and four copies of WhatsApp.
                 fresh, repeats = [], []
+                seen = set()
                 for c in calls:
-                    if _signature(c) in self._done_calls:
+                    sig = _signature(c)
+                    if sig in seen:
+                        continue
+                    seen.add(sig)
+                    if sig in self._done_calls:
                         repeats.append(c)
                     else:
                         fresh.append(c)
@@ -575,24 +774,25 @@ class PipelineEngine:
             self._log(f"SYS: replied in {time.monotonic() - t0:.1f}s")
             self._print_timing()
             await self._emit(Msg.turn_end())
-            if self._followup:
-                # Something was injected while this answer was being produced.
-                self._followup = False
-                self._gen = asyncio.create_task(self._generate())
+            self._next_turn()
 
         except asyncio.CancelledError:
             raise
         except Exception as e:
+            if epoch != self._reply_epoch:
+                return
             # A failed generation must still end the turn. Without this the UI
             # sits in THINKING for ever and the stall watchdog reconnects an
             # engine whose only problem was one bad request.
             self._report("the language model", self._llm, e)
             await self._emit(Msg.said(_failure_line("the language model", e)))
             await self._emit(Msg.turn_end())
+            self._next_turn()
 
     async def _speak(self, text: str) -> None:
         if self._tts is None:
             return
+        epoch = self._reply_epoch
         text = _speakable(text)
         if not text.strip():
             return
@@ -610,6 +810,8 @@ class PipelineEngine:
             kwargs["language"] = language
         try:
             async for pcm in self._tts.speak(text, **kwargs):
+                if epoch != self._reply_epoch:
+                    return
                 if pcm:
                     if first is None:
                         first = time.monotonic() - t0
@@ -759,31 +961,35 @@ class PipelineEngine:
         the engine should not be the thing guessing when someone stopped
         talking.
         """
-        if self._stt is None or not self._mic:
+        if self._closed or self._stt is None or not self._mic:
             return ""
+        self._invalidate_preview()
+        epoch = self._interrupt_epoch
         pcm, self._mic, self._mic_bytes = b"".join(self._mic), [], 0
         from . import audio as _a
 
         self._timing = {"heard_s": _a.duration_s(pcm, sample_rate)}
         t0 = time.monotonic()
+        self._finalizing += 1
+        if self.on_speech:
+            self._speech_ready.clear()
         try:
-            text = (await self._stt.transcribe(pcm, sample_rate)).strip()
-        except Exception as e:
-            self._report("speech recognition", self._stt, e)
-            return ""
-        self._timing["stt"] = time.monotonic() - t0
-        if text:
-            # THIS is what the user said, and the only thing that should reach
-            # the activity log as "You:". Emitted here rather than in
-            # `send_client_content`, which is also how the app injects system
-            # alerts and screenshots — see the comment there.
-            #
-            # It also clears main.py's stall watchdog immediately, so a local
-            # model taking its time never looks like a dead connection.
-            await self._emit(Msg.heard(text))
-            await self.send_client_content(
-                turns={"role": "user", "parts": [{"text": text}]})
-        return text
+            async with self._stt_lock:
+                if self._closed or epoch != self._interrupt_epoch:
+                    return ""
+                try:
+                    text = (await self._stt.transcribe(pcm, sample_rate)).strip()
+                except Exception as e:
+                    self._report("speech recognition", self._stt, e)
+                    return ""
+                self._timing["stt"] = time.monotonic() - t0
+                if text and not self._closed and epoch == self._interrupt_epoch:
+                    self._submit_user(text, mic=True)
+                return text
+        finally:
+            self._finalizing -= 1
+            if not self._finalizing:
+                self._speech_ready.set()
 
 
 # ─────────────────────────────────────────────────────────────────────────────

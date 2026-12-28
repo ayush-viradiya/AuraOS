@@ -787,6 +787,33 @@ def _provider_call(model: str, contents, config, timeout_ms: int):
     return _Reply(text_out)
 
 
+def _multi_brain_fallback(contents, tier: str, config, has_image: bool, provider: str):
+    """Cascade text-only prompts across ALL connected multi-brain models."""
+    if tier == SEARCH or has_image or provider or not isinstance(contents, str):
+        return None
+    try:
+        import os as _os
+        from core import multi_brain as _mb
+        if _mb.has_cloud_key() or _os.environ.get("AURA_AUTO_OLLAMA") == "1":
+            sys_inst = str(getattr(config, "system_instruction", "") or "") if config is not None else ""
+            who, reply_txt = _mb.ask_sequential(
+                contents,
+                system=sys_inst,
+                include_local=(_os.environ.get("AURA_AUTO_OLLAMA", "1") != "0"),
+            )
+            if reply_txt:
+                print(f"[Gemini] answered by multi-brain failover: {who}")
+
+                class _FallbackReply:
+                    def __init__(self, txt: str):
+                        self.text = txt
+
+                return _FallbackReply(reply_txt)
+    except Exception as _fb_err:
+        print(f"[Gemini] multi-brain failover exhausted: {str(_fb_err)[:140]}")
+    return None
+
+
 def call(contents, tier: str = FAST, config=None,
          timeout_ms: int = DEFAULT_TIMEOUT_MS, key: str = "",
          provider: str = ""):
@@ -832,6 +859,9 @@ def call(contents, tier: str = FAST, config=None,
         # meant every one-shot call in the app failed — which is exactly the
         # situation somebody configuring another provider is trying to leave.
         if not rungs:
+            fb = _multi_brain_fallback(contents, tier, config, has_image, provider)
+            if fb is not None:
+                return fb
             print("[Gemini] no Gemini API key is configured")
             return None
         ladder = rungs
@@ -898,7 +928,7 @@ def call(contents, tier: str = FAST, config=None,
                 print(f"[Gemini] {model}: {type(e).__name__}: {msg[:140]}")
     if vision_error is not None:
         raise vision_error
-    return None
+    return _multi_brain_fallback(contents, tier, config, has_image, provider)
 
 
 def text(contents, tier: str = FAST, config=None,

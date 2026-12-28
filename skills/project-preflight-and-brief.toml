@@ -1,0 +1,22 @@
+name = "project-preflight-and-brief"
+version = "1.0.0"
+category = "aura_exclusive"
+description = "Combine project memory digest, timeline, and styled A4 PDF briefing."
+inputs = ["project"]
+required_tools = ["recall_all", "live_operator"]
+
+[[steps]]
+kind = "memory_search"
+id = "notes"
+query = "{project}"
+
+[[steps]]
+kind = "write_file"
+id = "md"
+input_from = "notes"
+filename = "{project}-brief.md"
+content = "# {project} Brief\n\n{last}"
+
+[[steps]]
+kind = "to_pdf"
+input_from = "md"

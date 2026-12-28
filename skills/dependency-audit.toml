@@ -1,0 +1,10 @@
+name = "dependency-audit"
+version = "1.0.0"
+category = "security"
+description = "Check project dependencies for outdated or vulnerable packages."
+inputs = ["manifest"]
+required_tools = ["file_controller", "web_search"]
+
+[[steps]]
+kind = "note"
+text = "Audit dependency manifest {manifest} for known CVEs and updates"

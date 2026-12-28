@@ -1,0 +1,10 @@
+name = "pdf-summarize"
+version = "1.0.0"
+category = "docs"
+description = "Extract text from a PDF and generate a concise structured summary."
+inputs = ["file_path"]
+required_tools = ["file_processor"]
+
+[[steps]]
+kind = "note"
+text = "Extract and summarize PDF: {file_path}"

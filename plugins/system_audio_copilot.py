@@ -426,9 +426,11 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                 return outcome.failed("system_audio_copilot", "provide a question")
             if not full_txt:
                 return outcome.failed("system_audio_copilot", "no transcript captured yet")
+            from core import redaction
+            safe_txt = redaction.redact(full_txt)
             prompt = (
                 "Based ONLY on this live call/video transcript, answer the user's question concisely:\n\n"
-                f"TRANSCRIPT:\n{full_txt}\n\nQUESTION: {q}"
+                f"TRANSCRIPT:\n{safe_txt}\n\nQUESTION: {q}"
             )
             ans = gemini.text(prompt, tier=gemini.SMART, timeout_ms=15_000)
             if not ans:
@@ -441,15 +443,26 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         if action == "extract_notes":
             if not full_txt:
                 return outcome.failed("system_audio_copilot", "no transcript captured yet")
+            from core import knowledge_graph as kg, redaction
+            safe_txt = redaction.redact(full_txt)
             prompt = (
                 "Extract structured lecture/meeting notes from this transcript.\n"
                 "Return JSON ONLY:\n"
-                '{"title": "...", "key_points": ["..."], "formulas_or_definitions": ["..."], '
+                '{"title": "...", "entities": ["person/project/topic"], "key_points": ["..."], "formulas_or_definitions": ["..."], '
                 '"deadlines": [{"title": "...", "when": "YYYY-MM-DD HH:MM or text"}]}\n\n'
-                f"TRANSCRIPT:\n{full_txt}"
+                f"TRANSCRIPT:\n{safe_txt}"
             )
             data = gemini.as_json(prompt, tier=gemini.SMART, timeout_ms=20_000) or {}
             title = str(data.get("title") or "Lecture / Meeting Notes").strip()
+            # Auto-index key meeting/lecture entities into AuraOS's local Knowledge Graph
+            for ent in (data.get("entities") or [])[:8]:
+                ename = redaction.redact(str(ent)).strip()[:60]
+                if ename:
+                    try:
+                        kg.upsert_entity(ename, kind="meeting_topic")
+                        kg.add_relation(title[:60], "mentions", ename)
+                    except Exception:
+                        pass
             pts = data.get("key_points") or segs[-10:]
             forms = data.get("formulas_or_definitions") or []
             deadlines = data.get("deadlines") or []

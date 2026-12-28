@@ -1,10 +1,18 @@
 # JARVIS Chrome Bridge (Windows)
 
-This optional Manifest V3 extension lets JARVIS inspect **tab titles and URLs**
-in the Chrome profile where it is installed, and close or navigate a specific
-tab after a user request. It does not read page contents, cookies, or incognito
-tabs. The app binds its temporary authenticated bridge to `127.0.0.1`; Chrome
+This optional Manifest V3 extension lets JARVIS inspect **tab titles and URLs**,
+close or navigate a specific tab, and inspect or click page controls on request.
+With tab access it can also read labeled checkboxes for a task draft. The app
+binds its temporary authenticated bridge to `127.0.0.1`. Chrome
 Native Messaging restricts the host to the extension ID entered during setup.
+
+For an existing unpacked install, reload the extension after updating its
+source. Focus the intended regular Chrome tab and click the extension icon
+to grant access before asking AuraOS to scroll through the checklist.
+The reader starts at the current position, checks up to five overlapping
+views, and tries to restore the scroll position if the page is still focused
+and unchanged. It skips nested frames and cannot scroll inner panels.
+The packaged CRX does not include these source changes.
 
 ## Install
 
@@ -19,7 +27,7 @@ Native Messaging restricts the host to the extension ID entered during setup.
    per-user Native Messaging host. Restart Chrome and JARVIS.
 
 The host executable and its manifest are written under
-`%LOCALAPPDATA%\Mark-LVII\JarvisChromeBridge`, not into the repository.
+`%LOCALAPPDATA%\AuraOS\JarvisChromeBridge`, not into the repository.
 JARVIS reports the bridge as unavailable rather than pretending it can inspect
 tabs when Chrome or the extension is disconnected.
 

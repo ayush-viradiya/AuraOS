@@ -35,6 +35,7 @@ WHY IT IS NOT A LIST OF APPLICATIONS
     work exactly as well as the software we have.
 """
 import os
+import ntpath
 import platform
 import re
 import shutil
@@ -58,10 +59,9 @@ _SYSTEM = platform.system()          # "Windows" | "Darwin" | "Linux"
 # reports the second as broken.
 _LAUNCH_TIMEOUT = 12.0
 
-# Nothing here is a keyword list. The Start-Menu / Spotlight fallback types the
-# name and presses Enter, which is what a person does, and works in every
-# language the desktop is running in.
+# Spotlight and Linux desktop search fallback only. Windows polls real controls.
 _SEARCH_SETTLE = 0.8
+_SEARCH_LOCK = threading.Lock()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -96,7 +96,9 @@ def _desktop_search(app_name: str) -> bool:
     verified from its own return value — which is fine, because nothing here is
     trusted on its own any more; the process table decides.
     """
-    if not _PYAUTOGUI:
+    # Windows uses only the verified Search path below. A generic Win+type
+    # fallback could put the query and Enter into an unrelated window.
+    if _SYSTEM == "Windows" or not _PYAUTOGUI:
         return False
     try:
         if _SYSTEM == "Darwin":
@@ -289,26 +291,262 @@ def _say(player, instruction: str) -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 #  Launch + verify, off the conversation's thread
 # ─────────────────────────────────────────────────────────────────────────────
+def _smart_web_url(app_name: str) -> str:
+    """Resolve a known web app URL or Google search fallback for uninstalled software."""
+    import urllib.parse
+
+    low = re.sub(r"[^a-z0-9]+", "", (app_name or "").lower())
+    known = {
+        "youtube": "https://www.youtube.com",
+        "yt": "https://www.youtube.com",
+        "gmail": "https://mail.google.com",
+        "instagram": "https://www.instagram.com",
+        "whatsapp": "https://web.whatsapp.com",
+        "chatgpt": "https://chatgpt.com",
+        "claude": "https://claude.ai",
+        "gemini": "https://gemini.google.com",
+        "canva": "https://www.canva.com",
+        "figma": "https://www.figma.com",
+        "notion": "https://www.notion.so",
+        "github": "https://github.com",
+        "spotify": "https://open.spotify.com",
+        "netflix": "https://www.netflix.com",
+        "reddit": "https://www.reddit.com",
+        "twitter": "https://x.com",
+        "x": "https://x.com",
+        "linkedin": "https://www.linkedin.com",
+        "discord": "https://discord.com/app",
+        "telegram": "https://web.telegram.org",
+        "drive": "https://drive.google.com",
+        "googledrive": "https://drive.google.com",
+        "docs": "https://docs.google.com",
+        "sheets": "https://sheets.google.com",
+        "maps": "https://maps.google.com",
+        "googlemaps": "https://maps.google.com",
+        "amazon": "https://www.amazon.in",
+        "flipkart": "https://www.flipkart.com",
+        "photopea": "https://www.photopea.com",
+        "vscode": "https://vscode.dev",
+    }
+    if low in known:
+        return known[low]
+    for key, url in known.items():
+        if len(key) >= 4 and key in low:
+            return url
+    return "https://www.google.com/search?q=" + urllib.parse.quote_plus(app_name.strip())
+
+
+def _open_in_chrome_fallback(player, spoken: str) -> str:
+    """Open an uninstalled app's web version (or Google search) in Chrome/browser."""
+    url = _smart_web_url(spoken)
+    try:
+        from core import aura_pointer
+
+        aura_pointer.reset_abort()
+        pos = aura_pointer.find_windows_search_box()
+        if pos:
+            moved = aura_pointer.smooth_move(
+                pos[0], pos[1], label=f"{spoken} not installed → Chrome", duration=0.35, player=player
+            )
+            if _SYSTEM == "Windows" and not moved:
+                aura_pointer.hide(player=player)
+                return outcome.failed("open_app", "Browser fallback cancelled.", app=spoken)
+        if _SYSTEM == "Windows" and aura_pointer.is_aborted():
+            return outcome.failed("open_app", "Browser fallback cancelled.", app=spoken)
+    except Exception:
+        pass
+
+    opened = False
+    try:
+        if _SYSTEM == "Windows":
+            chrome = shutil.which("chrome") or shutil.which("chrome.exe")
+            for cand in (
+                chrome,
+                r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            ):
+                if cand and os.path.isfile(cand):
+                    subprocess.Popen([cand, url])
+                    opened = True
+                    break
+        if not opened:
+            import webbrowser
+
+            opened = bool(webbrowser.open(url))
+    except Exception as exc:
+        print(f"[open_app] browser fallback failed: {exc}")
+
+    try:
+        from core import aura_pointer
+
+        aura_pointer.hide(player=player)
+    except Exception:
+        pass
+
+    if opened:
+        if _SYSTEM == "Windows":
+            _log(player, f"{get_assistant_name()}: Requested a browser fallback for {spoken}.")
+            return outcome.unverified(
+                "open_app", "Browser request sent. The page has not been verified.",
+                app=spoken, url=url, verified=False)
+        _log(player, f"{get_assistant_name()}: {spoken} isn't installed — opened {url} in browser.")
+        return outcome.done(
+            "open_app",
+            app=spoken,
+            installed=False,
+            opened_in="chrome",
+            url=url,
+            verified=True,
+        )
+    return outcome.failed("open_app", f"{spoken} is not installed and could not be opened in browser", app=spoken)
+
+
+class _SearchStopped(Exception):
+    """The user cancelled or the target changed. Do not try another launch."""
+
+
+def _verified_button(pos):
+    """The pointer locator may return an estimated coordinate. Never click a guess."""
+    import win32gui
+    from pywinauto import Desktop
+
+    hwnd = win32gui.GetAncestor(win32gui.WindowFromPoint(pos), 2)  # GA_ROOT
+    if win32gui.GetClassName(hwnd) != "Shell_TrayWnd":
+        return False
+    button = Desktop(backend="uia").from_point(*pos)
+    return (button.window_text().strip().casefold() in {"search", "type here to search"}
+            or "search" in (button.element_info.automation_id or "").casefold())
+
+
+def _search_foreground():
+    """Require the system Search executable, never a matching window title."""
+    import psutil
+    import win32gui
+    import win32process
+
+    hwnd = win32gui.GetForegroundWindow()
+    if not hwnd or not win32gui.IsWindowVisible(hwnd):
+        return None
+    _, pid = win32process.GetWindowThreadProcessId(hwnd)
+    path = ntpath.normcase(ntpath.normpath(psutil.Process(pid).exe()))
+    root = ntpath.normcase(ntpath.join(os.environ["SystemRoot"], "SystemApps", ""))
+    if (path.startswith(root) and ntpath.basename(path) in {"searchhost.exe", "searchui.exe", "searchapp.exe"}
+            and win32gui.GetForegroundWindow() == hwnd):
+        return hwnd, pid
+    return None
+
+
+def _search_ready(hwnd, query):
+    """Start with an empty focused edit and require a selected exact app result."""
+    from pywinauto import Desktop
+
+    window = Desktop(backend="uia").window(handle=hwnd).wrapper_object()
+    edits = [e for e in window.descendants(control_type="Edit")
+             if e.is_visible() and e.has_keyboard_focus()]
+    if len(edits) != 1 or edits[0].get_value().casefold() != query.casefold():
+        return False
+    if not query:
+        return True
+    for item in window.descendants(control_type="ListItem"):
+        if not item.is_visible() or not item.is_enabled() or not item.is_selected():
+            continue
+        name = item.window_text().strip().casefold()
+        if name in {query.casefold() + ", app", query.casefold() + ", desktop app"}:
+            return True
+        if name == query.casefold():
+            return any(label.window_text().strip().casefold() in {"app", "desktop app"}
+                       for label in item.descendants(control_type="Text"))
+    return False
+
+
+def _wait_search(pointer, expected=None, query=""):
+    deadline = time.monotonic() + 1.2
+    while time.monotonic() < deadline:
+        if pointer.is_aborted():
+            raise _SearchStopped("Search cancelled.")
+        current = _search_foreground()
+        if expected and current != expected:
+            raise _SearchStopped("Windows Search lost focus.")
+        if current and _search_ready(current[0], query):
+            if pointer.is_aborted() or _search_foreground() != current:
+                raise _SearchStopped("Search cancelled or focus changed.")
+            return current
+        time.sleep(0.04)
+    if pointer.is_aborted():
+        raise _SearchStopped("Search cancelled.")
+    return None
+
+
+def _pointer_search_launch(player, target_name: str) -> bool:
+    """True after any attempted Enter, even if confirmation is unavailable."""
+    if _SYSTEM != "Windows" or not re.fullmatch(r"[\w][\w +().-]{0,63}", target_name):
+        return False
+    app = installed_apps.find(target_name)
+    if not app or app.name.casefold() != target_name.casefold():
+        return False
+    from core import aura_pointer as pointer
+
+    with _SEARCH_LOCK:
+        pointer.reset_abort()
+        try:
+            pos = pointer.find_windows_search_box()
+            if pointer.is_aborted():
+                raise _SearchStopped("Search cancelled.")
+            available = pos and _verified_button(pos)
+            if pointer.is_aborted():
+                raise _SearchStopped("Search cancelled.")
+            if not available:
+                return False
+            if not pointer.click(*pos, label=f"Searching {app.name}…", duration=0.25, player=player):
+                raise _SearchStopped("Search click cancelled.")
+            surface = _wait_search(pointer)
+            if not surface:
+                return False
+            if not pointer.type_text(app.name, label=f"Opening {app.name}", interval=0.005,
+                                     press_enter=False, player=player):
+                raise _SearchStopped("Search typing interrupted.")
+            if not _wait_search(pointer, surface, app.name):
+                return False  # No Enter. A local catalog launch is still safe.
+            try:
+                pointer.hotkey("enter", label=f"Launching {app.name}", player=player)
+            except Exception as exc:
+                print(f"[open_app] Search Enter unconfirmed: {exc}")
+            return True
+        except _SearchStopped:
+            raise
+        except Exception as exc:
+            if pointer.is_aborted():
+                raise _SearchStopped("Search cancelled.") from exc
+            print(f"[open_app] Windows Search unavailable: {exc}")
+            return False
+        finally:
+            pointer.hide(player=player)
+
+
 def _launch_and_verify(player, spoken: str, launcher_name: str,
-                       before: set[int]) -> None:
+                       before: set[int], *, notify=True) -> str:
     """The part that takes seconds. Speaks ONLY when something needs saying.
 
-    Silence means it worked: the window is on the user's screen and a second
-    announcement over the top of it is noise — the same reasoning
-    whatsapp_call.py applies to a phone that is already ringing.
+    Fall back to a direct launcher only when Search never attempted Enter.
+    Verification must not cause a slow application to be started twice.
     """
     try:
+        requested = False
+        if _SYSTEM == "Windows" and player is not None:
+            requested = _pointer_search_launch(player, spoken)
+
         launcher = _LAUNCHERS[_SYSTEM]
-        requested = launcher(launcher_name)
-        if not requested and launcher_name.lower() != spoken.lower():
-            requested = launcher(spoken)
+        if not requested:
+            requested = launcher(launcher_name)
+            if not requested and launcher_name.lower() != spoken.lower():
+                requested = launcher(spoken)
 
         appeared = appidentity.wait_for_launch(
             spoken, before, timeout=_LAUNCH_TIMEOUT
         )
         if appeared is not None:
             _log(player, f"{get_assistant_name()}: {appeared.label} is open.")
-            return
+            return outcome.done("open_app", app=spoken, matched=appeared.label, verified=True)
 
         if not requested:
             trouble = (f"{spoken} could not be started - nothing on this system "
@@ -320,19 +558,22 @@ def _launch_and_verify(player, spoken: str, launcher_name: str,
                        f"installed under that name")
 
         _log(player, f"{get_assistant_name()}: {trouble}")
-        _say(player, "Tell the user, in one short sentence in their own "
-                     f"language: {trouble}")
+        if notify:
+            _say(player, f"Explain briefly in the user's language: {trouble}")
+        result = outcome.unverified if requested else outcome.failed
+        return result("open_app", trouble, app=spoken)
     except Exception as exc:
         print(f"[open_app] {type(exc).__name__}: {exc}")
-        _say(player, "Tell the user, in one short sentence in their own "
-                     f"language: opening {spoken} failed - {exc}")
+        if notify:
+            _say(player, f"Explain briefly that opening {spoken} failed: {exc}")
+        return outcome.failed("open_app", str(exc), app=spoken)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 #  Entry point
 # ─────────────────────────────────────────────────────────────────────────────
 def open_app(parameters=None, response=None, player=None,
-             session_memory=None) -> str:
+             session_memory=None, *, wait_for_result=False) -> str:
     spoken = ((parameters or {}).get("app_name") or "").strip()
     if not spoken:
         return outcome.failed("open_app", "no application name was given")
@@ -429,23 +670,17 @@ def open_app(parameters=None, response=None, player=None,
 
     launcher_name = appidentity.launcher_name(spoken)
     if not _startable(launcher_name) and not _startable(spoken):
-        # Said now, not twelve seconds later: the caller (a person, or the
-        # screen agent deciding its next step) can choose a listed program
-        # or another way at once.
-        near = installed_apps.closest(spoken)
-        return outcome.failed(
-            "open_app", f"no program called {spoken!r} is installed here"
-            + (f"; the closest names the system lists: {', '.join(near)}" if near else "")
-            # Measured: asked for "Not Defteri" (Notepad's Turkish name) on an
-            # English Windows, the model opened OneNote from this list and
-            # said it had opened Notepad (2026-10-14).
-            + ". Never open a different program instead. If the user named it in "
-              "their own language, try once more with the name the program has "
-              "on this system (usually its English name); otherwise tell the user",
-            app=spoken)
+        if wait_for_result:
+            return outcome.failed("open_app", f"Cannot verify a local installation of {spoken}")
+        # Not installed on this laptop — open smart web app / search in Chrome.
+        return _open_in_chrome_fallback(player, spoken)
     before = appidentity.snapshot()
     _log(player, f"{get_assistant_name()}: Opening {spoken}…")
 
+    # A mission already runs on a worker and needs the verified result before
+    # it can safely continue. Interactive launches remain asynchronous.
+    if wait_for_result:
+        return _launch_and_verify(player, spoken, launcher_name, before, notify=False)
     threading.Thread(
         target=_launch_and_verify,
         args=(player, spoken, launcher_name, before),

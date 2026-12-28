@@ -1151,6 +1151,33 @@ class DashboardServer:
                 pass
             return JSONResponse({"files": files})
 
+        @app.get("/api/aura/status")
+        async def aura_v2_status(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import android_bridge, hybrid_memory, tool_router
+            from plugins import autopilot
+            return JSONResponse({
+                "phone": android_bridge.get_status(),
+                "memory": hybrid_memory.stats(),
+                "autopilot": dict(autopilot._STATE),
+                "top_tools": tool_router.metrics_summary(top_n=8),
+            })
+
+        @app.get("/api/aura/missions")
+        async def aura_v2_missions(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import mission_control
+            return JSONResponse({"missions": mission_control.list_missions(limit=12)})
+
+        @app.get("/api/aura/memory")
+        async def aura_v2_memory_search(req: Request, q: str = "", limit: int = 8):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import hybrid_memory
+            return JSONResponse({"query": q, "results": hybrid_memory.search(q, limit=limit)})
+
         @app.get("/uploads/{filename}")
         async def download_file(filename: str, token: str = ""):
             # Auth via query param — browser <a download> can't send custom headers

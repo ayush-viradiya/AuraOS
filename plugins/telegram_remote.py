@@ -1,6 +1,8 @@
 PLUGIN = {
     "name": "telegram_remote",
-    "description": "Control MARK LVII and receive remote results through a personal Telegram bot.",
+    "tier": "core",
+    "brief": "Start, stop, restart, or check Aura OS's personal Telegram bot connection.",
+    "description": "Control Aura OS and receive remote results through a personal Telegram bot.",
     "parameters": {
         "type": "OBJECT",
         "properties": {

@@ -125,7 +125,68 @@ def _read_windows() -> list[App]:
         for path in glob.glob(os.path.join(folder, "*.lnk")) if folder else []:
             name = os.path.splitext(os.path.basename(path))[0]
             apps.append(App(name=name, launch=path, kind="path", ids=_ids_of(name)))
+
+    # Windows Registry App Paths (classic/portable apps registered with Windows).
+    try:
+        import winreg
+        seen_names = {a.name.lower() for a in apps}
+        for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            try:
+                with winreg.OpenKey(hive, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths") as base_key:
+                    idx = 0
+                    while True:
+                        try:
+                            sub_name = winreg.EnumKey(base_key, idx)
+                            idx += 1
+                        except OSError:
+                            break
+                        stem = os.path.splitext(sub_name)[0]
+                        if not stem or stem.lower() in seen_names:
+                            continue
+                        try:
+                            with winreg.OpenKey(base_key, sub_name) as sk:
+                                exe_path, _ = winreg.QueryValueEx(sk, None)
+                            exe_path = str(exe_path or "").strip().strip('"')
+                            if exe_path and os.path.isfile(exe_path):
+                                apps.append(App(name=stem, launch=exe_path, kind="path", ids=_ids_of(exe_path)))
+                                seen_names.add(stem.lower())
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+    except Exception:
+        pass
     return apps
+
+
+def running_apps(limit: int = 80) -> list[str]:
+    """Snapshot of currently running user application process names (Task Manager view)."""
+    try:
+        import psutil
+        seen: set[str] = set()
+        names: list[str] = []
+        for proc in psutil.process_iter(["name"]):
+            try:
+                nm = str(proc.info.get("name") or "").strip()
+                if not nm:
+                    continue
+                low = nm.lower()
+                if low in seen or low in ("svchost.exe", "system", "system idle process", "registry"):
+                    continue
+                seen.add(low)
+                names.append(nm)
+                if len(names) >= limit:
+                    break
+            except Exception:
+                continue
+        return sorted(names, key=str.lower)
+    except Exception:
+        return []
+
+
+def is_installed(app_name: str) -> bool:
+    """Return True when the named app appears in the installed software catalog."""
+    return find(app_name) is not None
 
 
 def _read_macos() -> list[App]:

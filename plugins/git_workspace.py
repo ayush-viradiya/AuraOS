@@ -23,7 +23,7 @@ PLUGIN = {
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "One of: status, log, diff, branches",
+                "description": "One of: status, log, diff, branches, audit",
             },
             "path": {
                 "type": "STRING",
@@ -60,6 +60,21 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
             out = _git(repo, "diff", "--stat") or "No unstaged changes."
         elif action == "branches":
             out = _git(repo, "branch", "-a") or "No branches."
+        elif action == "audit":
+            # Read-only secret-leak audit across staged + unstaged git diff!
+            from core import redaction
+            staged = _git(repo, "diff", "--cached")
+            unstaged = _git(repo, "diff")
+            findings: list[str] = []
+            for label, diff_txt in (("STAGED", staged), ("UNSTAGED", unstaged)):
+                for line in diff_txt.splitlines():
+                    if line.startswith("+") and not line.startswith("+++"):
+                        if redaction.contains_secret(line[1:]):
+                            findings.append(f"[{label}] {redaction.redact(line[1:].strip())[:100]}")
+            if findings:
+                out = f"WARNING: {len(findings)} potential secret(s) detected in git diff!\n" + "\n".join(findings[:15])
+            else:
+                out = "CLEAN: No secrets, API keys, tokens, or private keys detected in staged/unstaged diff."
         else:
             return outcome.failed("git_workspace", f"unknown action '{action}'")
 

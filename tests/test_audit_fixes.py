@@ -532,7 +532,7 @@ def test_file_processor_audio_uses_genai_part(tmp_path, monkeypatch):
 
 def test_phase8_shadow_study_alchemist_and_clipboard(tmp_path, monkeypatch):
     from PIL import Image
-    from PyPDF2 import PdfWriter
+    from pypdf import PdfWriter
     from core.plugin_loader import discover_plugins
     from plugins import media_alchemist, shadow_browser, smart_clipboard, study_coach
 

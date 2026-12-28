@@ -55,6 +55,7 @@ _holds: dict[str, dict] = {}            # owner -> {"title", "line", "values", "
 _order = [0]                            # holds taken so far: the newest is shown
 _screen: dict[str, Callable] = {}       # the window's callbacks (bind_screen)
 _on_release: list[Callable[[], None]] = []
+_on_duress: list[Callable[[], None]] = []
 _ui = None
 _ui_ready = threading.Event()
 _can_speak: Callable[[], bool] = lambda: False
@@ -71,7 +72,9 @@ TONES = ("idle", "busy", "ok", "bad")
 
 # ── holding ──────────────────────────────────────────────────────────────────
 
-def hold(owner: str, title: str = "", line: str = "", fallback: bool = True) -> None:
+def hold(owner: str, title: str = "", line: str = "", fallback: bool = True,
+         persist: bool = True, high_alert: bool = False,
+         strict_hours: bool = False, reason: str = "hold") -> None:
     """Take the lock for `owner` (again: only updates its texts)."""
     owner = str(owner or "").strip()
     if not owner:
@@ -80,14 +83,48 @@ def hold(owner: str, title: str = "", line: str = "", fallback: bool = True) -> 
         _holds[owner] = {"title": str(title or ""), "line": str(line or ""), "values": {},
                          "tone": "idle", "fallback": bool(fallback), "n": _order[0]}
         _order[0] += 1
+    if persist:
+        try:
+            from core import lock_seal
+            lock_seal.seal_locked(
+                holder=owner,
+                reason=reason,
+                title=str(title or ""),
+                line=str(line or ""),
+                fallback=bool(fallback),
+                high_alert=bool(high_alert),
+                strict_hours=bool(strict_hours),
+            )
+        except Exception as e:
+            print(f"[Lock] seal persist warning: {type(e).__name__}: {e}", flush=True)
     print(f"[Lock] held by {owner}", flush=True)
     _paint()
 
 
 def release(owner: str) -> bool:
-    """Let go; True when it was holding. The last one out unlocks."""
+    """Let go; True when it was holding. The last one out unlocks.
+    Sealed face_lock holds can only be released once lock_seal is unlocked
+    for that holder (prevents rogue/accidental in-process bypasses).
+    """
+    owner = str(owner or "")
+    if owner == "face_lock":
+        try:
+            from core import lock_seal
+            st = lock_seal.check_startup_lock()
+            if st.get("locked") and ("face_lock" in (st.get("holders") or {})):
+                print("[Lock] REFUSED unsealed release of face_lock", flush=True)
+                return False
+        except Exception as e:
+            print(f"[Lock] seal check error on release (failing closed): {e}", flush=True)
+            return False
+    else:
+        try:
+            from core import lock_seal
+            lock_seal.seal_unlocked(authorized_by=f"release:{owner}", remove_holder=owner)
+        except Exception:
+            pass
     with _lock:
-        was = _holds.pop(str(owner or ""), None) is not None
+        was = _holds.pop(owner, None) is not None
         free = not _holds
     if was:
         print(f"[Lock] released by {owner}", flush=True)
@@ -96,6 +133,49 @@ def release(owner: str) -> bool:
         else:
             _paint()
     return was
+
+
+def restore_from_seal() -> dict:
+    """Restore any persisted/sealed lock state on startup (fail-closed)."""
+    try:
+        from core import lock_seal
+        st = lock_seal.check_startup_lock()
+    except Exception as e:
+        print(f"[Lock] restore_from_seal error: {type(e).__name__}: {e}", flush=True)
+        return {"locked": False, "tampered": False, "tamper_reasons": [], "holders": {}}
+
+    if not st.get("locked"):
+        return st
+
+    holders = st.get("holders") or {
+        "face_lock": {
+            "title": "Face Lock — Security Restored",
+            "line": "Session was locked before restart. Present your face or enter your PIN.",
+            "fallback": True,
+        }
+    }
+    with _lock:
+        for owner, meta in holders.items():
+            title = str((meta or {}).get("title") or "Security Lock")
+            line = str((meta or {}).get("line") or "Authorization required to resume.")
+            if st.get("tampered"):
+                title = "SECURITY LOCKDOWN — Tamper Detected"
+                line = "Lock state or code was tampered with. Verify owner face or enter PIN."
+            _holds[str(owner)] = {
+                "title": title,
+                "line": line,
+                "values": {},
+                "tone": "bad" if st.get("tampered") else "idle",
+                "fallback": bool((meta or {}).get("fallback", True)),
+                "n": _order[0],
+            }
+            _order[0] += 1
+    print(
+        f"[Lock] RESTORED sealed lock (holders={', '.join(holders)}, tampered={st.get('tampered')})",
+        flush=True,
+    )
+    _paint()
+    return st
 
 
 def held() -> bool:
@@ -154,6 +234,13 @@ def on_release(fn: Callable[[], None]) -> None:
     """Called (on the releasing thread) each time the last holder lets go."""
     with _lock:
         _on_release.append(fn)
+
+
+def on_duress(fn: Callable[[], None]) -> None:
+    """Called silently (on a daemon thread) when the emergency duress PIN is entered."""
+    with _lock:
+        if fn not in _on_duress:
+            _on_duress.append(fn)
 
 
 def _unlocked() -> None:
@@ -260,6 +347,39 @@ def set_pin(pin: str, current: str = "") -> bool:
     return True
 
 
+def _saved_duress_pin() -> dict:
+    try:
+        from memory.config_manager import load_api_keys
+        v = load_api_keys().get("duress_pin")
+        return v if isinstance(v, dict) and v.get("hash") and v.get("salt") else {}
+    except Exception:
+        return {}
+
+
+def has_duress_pin() -> bool:
+    return bool(_saved_duress_pin())
+
+
+def set_duress_pin(pin: str) -> bool:
+    """Save a silent emergency duress PIN (must differ from normal lock PIN)."""
+    import os
+    from memory.config_manager import update_config
+    pin = str(pin or "").strip()
+    if pin_problem(pin):
+        return False
+    normal = _saved_pin()
+    if normal and _pin_matches(pin, normal):
+        return False
+    salt = os.urandom(16)
+    update_config(duress_pin={"salt": salt.hex(), "hash": _pin_hash(pin, salt)})
+    return True
+
+
+def clear_duress_pin() -> None:
+    from memory.config_manager import update_config
+    update_config(duress_pin={})
+
+
 def _pin_matches(typed: str, saved: dict) -> bool:
     try:
         got = _pin_hash(str(typed or "").strip(), bytes.fromhex(saved["salt"]))
@@ -285,19 +405,34 @@ def fallback_available() -> bool:
 
 
 def wait_seconds() -> int:
-    """How long before another licence key may be tried (0: now)."""
+    """How long before another licence key may be tried (0: now).
+    Checks both in-memory timer and persistent lock_seal wall-clock timer
+    so restarting AuraOS never resets brute-force cooldowns.
+    """
     with _lock:
-        return max(0, int(round(_tries["until"] - time.monotonic())))
+        mem_wait = max(0, int(round(_tries["until"] - time.monotonic())))
+    try:
+        from core import lock_seal
+        seal_wait = int(lock_seal.remaining_lockout_s())
+    except Exception:
+        seal_wait = 0
+    return max(mem_wait, seal_wait)
 
 
 def unlock_with_licence(typed: str) -> tuple[bool, int]:
-    """(unlocked, seconds to wait). The right PIN releases every hold. (The
-    name is the one the lock screen and plugins use.)"""
-    if wait_seconds():
-        return False, wait_seconds()
+    """(unlocked, seconds to wait). The right PIN (or silent duress PIN) releases
+    every hold. If the duress PIN matches, silent duress callbacks fire in the
+    background without showing any alarm on screen."""
+    rem = wait_seconds()
+    if rem:
+        return False, rem
+    raw = str(typed or "").strip()
     saved = _saved_pin()
-    ok = bool(saved) and bool(str(typed or "").strip()) and _pin_matches(typed, saved)
+    duress = _saved_duress_pin()
+    is_duress = bool(duress) and bool(raw) and _pin_matches(raw, duress)
+    ok = is_duress or (bool(saved) and bool(raw) and _pin_matches(raw, saved))
     owners: list = []
+    duress_cbs: list = []
     with _lock:
         if not ok:
             _tries["wrong"] += 1
@@ -308,13 +443,29 @@ def unlock_with_licence(typed: str) -> tuple[bool, int]:
             _tries.update(wrong=0, until=0.0)
             owners = list(_holds)
             _holds.clear()
+            if is_duress:
+                duress_cbs = list(_on_duress)
     if not ok:
+        try:
+            from core import lock_seal
+            lock_seal.record_failed_attempt("pin")
+        except Exception:
+            pass
         print("[Lock] a PIN that does not match", flush=True)
         return False, wait_seconds()
-    print(f"[Lock] unlocked with the PIN (held by {', '.join(owners) or 'nobody'})", flush=True)
+    try:
+        from core import lock_seal
+        lock_seal.reset_attempts()
+        lock_seal.seal_unlocked(authorized_by="duress_pin" if is_duress else "owner_pin")
+    except Exception as e:
+        print(f"[Lock] seal unlock warning: {type(e).__name__}: {e}", flush=True)
+    print(f"[Lock] unlocked with {'duress ' if is_duress else ''}PIN (held by {', '.join(owners) or 'nobody'})", flush=True)
     if owners:
         _unlocked()
         speak("PIN accepted. Security lock disengaged. Welcome back.")
+    if is_duress and duress_cbs:
+        for cb in duress_cbs:
+            threading.Thread(target=cb, daemon=True, name="duress-alert").start()
     return True, 0
 
 
@@ -368,6 +519,7 @@ def _reset_for_tests() -> None:
         _holds.clear()
         _screen.clear()
         _on_release.clear()
+        _on_duress.clear()
         _tries.update(wrong=0, until=0.0)
     _ui = None
     _can_speak = lambda: False

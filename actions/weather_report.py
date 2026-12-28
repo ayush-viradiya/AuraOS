@@ -28,7 +28,14 @@ def _remembered_city() -> str:
         from memory.memory_manager import load_memory
         city = (load_memory().get("identity") or {}).get("city") or {}
         value = city.get("value") if isinstance(city, dict) else city
-        return str(value or "").strip()        # nothing saved: "" (it was "None", a city it looked up)
+        cleaned = str(value or "").strip()
+        if cleaned:
+            return cleaned
+    except Exception:
+        pass
+    try:
+        from core import live_location
+        return live_location.current_city()
     except Exception:
         return ""
 

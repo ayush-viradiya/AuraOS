@@ -209,7 +209,7 @@ def _google_news_rss(query: str, max_results: int = 8) -> list[dict]:
         resp = requests.get(
             "https://news.google.com/rss/search",
             params={"q": clean_q, "hl": "en", "gl": "IN", "ceid": "IN:en"},
-            headers={"User-Agent": "Mark-LVII/2.0 (local personal assistant)"},
+            headers={"User-Agent": "AuraOS/2.0 (local personal assistant)"},
             timeout=(2.0, 4.0),
         )
         resp.raise_for_status()
@@ -373,7 +373,7 @@ def _wikipedia_search(query: str, limit: int = 3) -> list[dict]:
                 "format": "json",
                 "formatversion": 2,
             },
-            headers={"User-Agent": "Mark-LVII/2.0 (local personal assistant)"},
+            headers={"User-Agent": "AuraOS/2.0 (local personal assistant)"},
             timeout=(1.5, 3.0),
         )
         response.raise_for_status()

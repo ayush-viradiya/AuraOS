@@ -198,36 +198,63 @@ def _enhance_low_light(cv2, frame):
         return frame
 
 
+def _has_enrolled_owner() -> bool:
+    try:
+        from core import face_memory as fm
+        if fm.get_owner():
+            return True
+    except Exception:
+        pass
+    return _OWNER_FILE.is_file()
+
+
 def _detect_faces_and_match(cv2, det, rec, frame, owner_emb):
-    """Returns ('none'|'owner'|'unknown', best_score)."""
-    import numpy as np
+    """V4 Biometric Sentry matcher:
+    Returns ('none'|'owner'|'guest'|'spoof'|'unknown', best_score, note)
+    powered by core.face_memory (6-signal TTA) + core.face_guard (quality + FFT moiré).
+    """
+    from core import face_guard as fg
+    from core import face_memory as fm
+
+    people = fm.load_registry().get("people") or []
 
     def _run_once(img):
-        h, w = img.shape[:2]
-        det.setInputSize((w, h))
-        _ok, faces = det.detect(img)
-        if faces is None or len(faces) == 0:
-            return "none", 0.0
-        best = max(faces, key=lambda f: float(f[2]) * float(f[3]))
-        if float(best[2]) < _MIN_FACE_PX or float(best[3]) < _MIN_FACE_PX or float(best[-1]) < 0.65:
-            return "none", 0.0
-        if owner_emb is None:
-            return "unknown", 0.0
-        aligned = rec.alignCrop(img, best)
-        feat = np.asarray(rec.feature(aligned), dtype=np.float32).reshape(1, -1)
-        norm = float(np.linalg.norm(feat))
-        if norm > 1e-8:
-            feat = feat / norm
-        score = float(np.dot(owner_emb, feat.T).item())
-        return ("owner" if score >= _COSINE_THRESHOLD else "unknown"), score
+        faces = fm.detect_and_extract_all(cv2, det, rec, img, for_enroll=False, use_tta=True)
+        if not faces:
+            return "none", 0.0, ""
+        best = faces[0]
+        if best.bbox[2] < _MIN_FACE_PX or best.bbox[3] < _MIN_FACE_PX or best.quality.det_score < 0.65:
+            return "none", 0.0, ""
+        # Quality & anti-spoof moiré/glare gate
+        qrep = fg.assess_frame_quality(img, bbox=best.bbox, min_sharpness=16.0)
+        if not qrep.ok:
+            return "none", 0.0, qrep.reason
+        replay = fg.detect_screen_moire_and_replay(img, bbox=best.bbox)
+        if not replay.safe:
+            return "spoof", replay.confidence, replay.reason
+        if owner_emb is None and not people:
+            return "unknown", 0.0, "no owner enrolled"
+        res = fm.match_face(
+            best.embedding,
+            pose_bucket=best.quality.pose_bucket,
+            strict=True,
+            owner_only=False,
+            query_geometry=best.quality.geometry,
+            people=people if people else None,
+        )
+        if res.status == "owner":
+            return "owner", res.combined_score, ""
+        if res.status == "known" and res.role in ("family", "friend", "trusted", "colleague"):
+            return "guest", res.combined_score, f"{res.name} ({res.role})"
+        return "unknown", res.combined_score, res.reason
 
-    status, score = _run_once(frame)
-    if status != "owner" and float(frame.mean()) < 95.0:
+    status, score, note = _run_once(frame)
+    if status not in ("owner", "spoof") and float(frame.mean()) < 95.0:
         lit = _enhance_low_light(cv2, frame)
-        status2, score2 = _run_once(lit)
-        if status2 == "owner" or (status == "none" and status2 != "none"):
-            return status2, score2
-    return status, score
+        status2, score2, note2 = _run_once(lit)
+        if status2 in ("owner", "guest", "spoof") or (status == "none" and status2 != "none"):
+            return status2, score2, note2
+    return status, score, note
 
 
 def _grab_one_frame(cv2, cam_idx: int):
@@ -275,44 +302,65 @@ def _sentry_loop(player, stop_event: threading.Event, lock_on_intruder: bool) ->
                     break
                 continue
 
-            kind, _score = _detect_faces_and_match(cv2, det, rec, frame, owner_emb)
+            match_res = _detect_faces_and_match(cv2, det, rec, frame, owner_emb)
+            kind, _score, note = match_res
             if kind == "owner":
                 unknown_streak = 0
                 with _LOCK:
                     was_locked = _STATE["sentry_locked"]
                     _STATE["sentry_locked"] = False
                 if was_locked:
-                    inputlock.release()
+                    try:
+                        from core import lock_seal
+                        lock_seal.reset_attempts()
+                        lock_seal.seal_unlocked(authorized_by="sentry_owner_face", remove_holder="sentry_mode")
+                    except Exception:
+                        pass
+                    inputlock.release("sentry_mode")
                     if player:
-                        player.write_log("SENTRY: Owner verified — input unlocked.")
-            elif kind == "unknown":
-                unknown_streak += 1
+                        player.write_log("SENTRY: Owner verified (V4 biometric) — input unlocked.")
+            elif kind == "guest":
+                unknown_streak = 0
+                if player and (time.monotonic() - last_alert_ts) >= 45.0:
+                    last_alert_ts = time.monotonic()
+                    player.write_log(f"SENTRY: Known guest detected — {note} (no alarm).")
+            elif kind in ("unknown", "spoof"):
+                unknown_streak += 2 if kind == "spoof" else 1
                 now = time.monotonic()
                 if unknown_streak >= 2 and (now - last_alert_ts) >= _ALERT_COOLDOWN_S:
                     last_alert_ts = now
                     unknown_streak = 0
-                    _, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+                    _, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 82])
                     jpg_bytes = buf.tobytes()
+                    label = "SPOOF/REPLAY ATTEMPT" if kind == "spoof" else "Unknown person"
                     caption = (
-                        "SENTRY ALERT: Unknown person detected at your laptop.\n"
+                        f"SENTRY ALERT: {label} detected at your laptop ({note or 'unrecognized'}).\n"
                         "Reply /say <message> to speak through speakers, /lock to lock, or /alarm to sound siren."
                     )
                     sent, detail = _send_telegram_alert(jpg_bytes, caption)
                     with _LOCK:
                         _STATE["alerts_sent"] += 1
                         _STATE["last_alert"] = time.strftime("%H:%M:%S")
-                        if lock_on_intruder and owner_emb is not None and not inputlock.is_locked():
-                            inputlock.acquire(reason="Sentry Mode: unknown person detected")
+                        if lock_on_intruder and _has_enrolled_owner() and not inputlock.held():
+                            inputlock.hold(
+                                "sentry_mode",
+                                title="Sentry Mode — High Alert" if kind == "spoof" else "Sentry Mode",
+                                line=f"{label} detected — locked for security.",
+                                fallback=True,
+                                high_alert=(kind == "spoof"),
+                                reason=f"sentry_{kind}",
+                            )
                             _STATE["sentry_locked"] = True
                     if player:
                         player.write_log(
-                            "SENTRY ALERT: Unknown person detected"
+                            f"SENTRY ALERT: {label} detected"
                             + (" — photo sent to Telegram." if sent else f" (Telegram alert failed: {detail}).")
                         )
             else:
                 unknown_streak = 0
 
-            if stop_event.wait(2.5):
+            from core import power_sense
+            if stop_event.wait(power_sense.scaled_interval(2.5)):
                 break
     except Exception as e:
         if player:
@@ -351,7 +399,7 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
             if ev is not None:
                 ev.set()
             if was_locked:
-                inputlock.release()
+                inputlock.release("sentry_mode")
             return outcome.done("Sentry Mode disarmed.")
 
         if action == "arm":
@@ -373,9 +421,9 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                     "thread": t,
                 })
             t.start()
-            has_owner = _OWNER_FILE.is_file()
+            has_owner = _has_enrolled_owner()
             note = (
-                "Owner face profile loaded."
+                "V4 Biometric owner profile loaded (anti-spoof + sealed lock active)."
                 if has_owner
                 else "No owner face enrolled yet (any face triggers an alert — use face_lock enroll to add yours)."
             )

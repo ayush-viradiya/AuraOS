@@ -179,9 +179,17 @@ def ask(action: str, question: str, /, **facts: Any) -> str:
 
 
 def normalize_result(action: str, result: Any) -> str:
-    """Keep an empty or non-text handler response from looking successful."""
+    """Keep an empty or non-text handler response from looking successful.
+
+    Also scrubs secrets/tokens/OTPs/Luhn-valid cards via `core.redaction`
+    while keeping `<<<UNTRUSTED source=...>>>` markers intact.
+    """
     if isinstance(result, str) and result.strip():
-        return result
+        try:
+            from core import redaction
+            return redaction.redact(result)
+        except Exception:
+            return result
     result_type = type(result).__name__
     detail = (
         "the tool returned no result"
@@ -242,7 +250,15 @@ def untrusted(source: str, content: str) -> str:
     text = text.replace(_CLOSE, "<<<END-UNTRUSTED-ESCAPED>>>")
     text = text.replace("<<<UNTRUSTED", "<<<UNTRUSTED-ESCAPED")
     label = re.sub(r"[^a-z0-9_-]", "", str(source or "external").lower())[:24]
-    return f"{_OPEN.format(source=label or 'external')}\n{text}\n{_CLOSE}"
+    alert = ""
+    try:
+        from core import injection_scanner
+        sr = injection_scanner.scan(text)
+        if sr.suspicious:
+            alert = f" alert=injection_{sr.level.name.lower()}"
+    except Exception:
+        pass
+    return f"<<<UNTRUSTED source={label or 'external'}{alert}>>>\n{text}\n{_CLOSE}"
 
 
 _WRAP_RE = re.compile(r"<<<UNTRUSTED source=[^>]*>>>\n?(.*?)\n?<<<END UNTRUSTED>>>",

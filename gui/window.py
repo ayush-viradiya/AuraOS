@@ -95,13 +95,14 @@ from gui.look import LOOK, AppearanceOverlay, Dock, DockButton, HudRoot, connect
 from gui.overlays import _framed as _hud_framed
 _hud_framed(AppearanceOverlay)
 from gui.widgets import (AppTiles, ArcLogo, CommandFrame, DataRow, HeaderBar,
-                         HoloPanel, IconButton, PanelText, RingGauge, RoutineRow, Sparkline,
+                         HoloPanel, IconButton, LocationWeatherCard, PanelText, RingGauge, RoutineRow, Sparkline,
                          StateChip, StatusStrip, TaskRow)
 
 
 class MainWindow(QMainWindow):
     _log_sig        = pyqtSignal(str)
     _live_response_sig = pyqtSignal(str, str, str)  # (mode: update|finish, label, text)
+    _operator_hint_sig = pyqtSignal(str)
     _state_sig      = pyqtSignal(str)
     _muted_sig      = pyqtSignal(bool)
     _phone_connected_sig = pyqtSignal()
@@ -130,10 +131,13 @@ class MainWindow(QMainWindow):
     _quiz_hide_sig  = pyqtSignal()
     _review_sig     = pyqtSignal(str, str, object, object)  # document review payload
     _highlight_sig  = pyqtSignal(object)                  # desktop HUD highlight boxes
+    _aura_pointer_sig = pyqtSignal(object)                # Aura autonomous visual pointer
+    _phone_mirror_sig = pyqtSignal(bool)                  # Live Android phone mirror HUD
     _security_alert_sig = pyqtSignal(object)
     _security_center_sig = pyqtSignal()
     _image_studio_open_sig = pyqtSignal()
     _image_studio_event_sig = pyqtSignal(object)
+    _location_sig = pyqtSignal(object)
 
     def __init__(self, face_path: str):
         super().__init__()
@@ -470,12 +474,47 @@ class MainWindow(QMainWindow):
         self._review_sig.connect(self._show_review)
         self._highlight_sig.connect(self._show_screen_highlight)
         self._screen_highlight_ov = None
+        self._aura_pointer_sig.connect(self._update_aura_pointer)
+        self._aura_cursor_ov = None
+        self._phone_mirror_sig.connect(self._toggle_phone_mirror)
+        self._phone_mirror_win = None
         self._live_response_sig.connect(self._on_live_response)
+        self._operator_hint_timer = QTimer(self)
+        self._operator_hint_timer.setSingleShot(True)
+        self._operator_hint_timer.timeout.connect(lambda: self._show_operator_hint(""))
+        self._operator_hint_sig.connect(self._show_operator_hint)
         self._security_alert_sig.connect(self._show_security_alert)
         self._security_center_sig.connect(self._open_security_center)
         self._image_studio_open_sig.connect(self._open_image_studio)
         self._image_studio_event_sig.connect(self._on_image_studio_event)
+        self._location_sig.connect(self._update_location_card)
         self._cam_stop = threading.Event()
+        # Subscribe & start live high-accuracy location + weather updates (off Qt thread)
+        try:
+            from core import live_location as _ll, location_sense as _ls
+            cached_loc = _ll.get_snapshot(refresh=False, max_age_s=1e9) if _ll._CACHE_FILE.is_file() else {}
+            if cached_loc and cached_loc.get("ok"):
+                self._update_location_card(cached_loc)
+            _ls.subscribe_alerts(lambda ev: self._log_sig.emit(f"SYS: {ev.get('message', '')}"))
+            _ll.subscribe(lambda snap: (self._location_sig.emit(snap), _ls.on_location_update(snap)))
+            _ll.start_background_updates(interval_s=180.0)
+        except Exception as _loc_err:
+            print(f"[Location] init warning: {_loc_err}")
+        # Start gentle Autonomous Academy idle supervisor (asks after 10m idle, learns safely on sleep/lock)
+        try:
+            from core import autonomous_academy as _acad, inputlock as _il
+
+            class _AcadPlayerProxy:
+                def __init__(self, win):
+                    self._win = win
+                def write_log(self, msg: str) -> None:
+                    self._win._log_sig.emit(str(msg))
+                def show_content(self, title: str, text: str) -> None:
+                    self._win._content_sig.emit(str(title), str(text))
+
+            _acad.start_idle_supervisor(ask_fn=_il.speak, player=_AcadPlayerProxy(self))
+        except Exception as _acad_err:
+            print(f"[Academy] idle supervisor warning: {_acad_err}")
 
         # Camera preview overlay (child of central widget, positioned in resizeEvent)
         self._cam_preview = _CameraPreview(self.centralWidget())
@@ -551,6 +590,16 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self._cam_stop.set()
+        try:
+            from core import live_location as _ll
+            _ll.stop_background_updates()
+        except Exception:
+            pass
+        try:
+            from core import autonomous_academy as _acad
+            _acad.stop_idle_supervisor()
+        except Exception:
+            pass
         super().closeEvent(event)
 
     def _cam_loop(self) -> None:
@@ -1699,6 +1748,37 @@ class MainWindow(QMainWindow):
         self._tasks_empty.setVisible(not shown)
         self._tasks_panel.set_code(f"{len(active)} ACTIVE" if active else "")
 
+    def _update_location_card(self, data: object) -> None:
+        if not isinstance(data, dict) or not getattr(self, "_loc_card", None):
+            return
+        self._loc_card.set_data(data)
+        if getattr(self, "_loc_panel", None) is not None:
+            badge = str(data.get("source_badge") or ("LIVE" if data.get("ok") else "OFFLINE"))
+            self._loc_panel.set_code(badge)
+
+    def _refresh_location_clicked(self) -> None:
+        if getattr(self, "_loc_card", None) is not None:
+            self._loc_card.set_loading(True)
+        if getattr(self, "_loc_panel", None) is not None:
+            self._loc_panel.set_code("SCAN")
+        try:
+            from core import live_location as _ll
+            _ll.refresh_async(on_done=lambda snap: self._location_sig.emit(snap))
+        except Exception as e:
+            self._log.append_log(f"SYS: Location refresh failed — {e}")
+
+    def _open_location_details(self) -> None:
+        try:
+            from core import live_location as _ll
+            snap = _ll.get_snapshot(refresh=False, max_age_s=1e9) if _ll._CACHE_FILE.is_file() else {}
+            if not snap or not snap.get("ok"):
+                self._refresh_location_clicked()
+                self._show_content("LIVE LOCATION & WEATHER", "Acquiring live GPS/Wi-Fi location and weather…")
+                return
+            self._show_content("LIVE LOCATION & WEATHER", _ll.format_detail_report(snap))
+        except Exception as e:
+            self._show_content("LIVE LOCATION & WEATHER", f"Unavailable: {e}")
+
     def _open_task(self, tid: str) -> None:
         try:
             from core.tasks import desktop
@@ -1729,6 +1809,25 @@ class MainWindow(QMainWindow):
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
+
+        # Live high-accuracy location + hyper-local weather & AQI HUD card
+        loc_panel = HoloPanel("LOCATION", "SYNC")
+        loc_panel.set_side("right", 5)
+        self._loc_panel = loc_panel
+        self._loc_card = LocationWeatherCard()
+        self._loc_card.clicked.connect(self._open_location_details)
+        loc_panel.body.addWidget(self._loc_card)
+
+        self._loc_refresh_btn = QPushButton("↻")
+        self._loc_refresh_btn.setFixedSize(24, 20)
+        self._loc_refresh_btn.setFont(px_font(12, QFont.Weight.Bold))
+        self._loc_refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._loc_refresh_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._loc_refresh_btn.setToolTip("Refresh live location & weather")
+        self._loc_refresh_btn.setStyleSheet(btn_css("dim", align="center") + " QPushButton { padding: 0px; }")
+        self._loc_refresh_btn.clicked.connect(self._refresh_location_clicked)
+        loc_panel.add_header_widget(self._loc_refresh_btn)
+        lay.addWidget(loc_panel)
 
         comm = HoloPanel("COMMUNICATIONS", "LOG")
         comm.set_side("right", 6)
@@ -3197,6 +3296,23 @@ class MainWindow(QMainWindow):
         else:
             self._screen_highlight_ov.show_targets(list(items))
 
+    def _update_aura_pointer(self, cmd) -> None:
+        """Qt main-thread slot for Aura's glowing autonomous pointer overlay."""
+        if self._aura_cursor_ov is None:
+            from gui.aura_cursor import AuraCursorOverlay
+            self._aura_cursor_ov = AuraCursorOverlay()
+        self._aura_cursor_ov.handle_command(cmd if isinstance(cmd, dict) else {"op": "hide"})
+
+    def _toggle_phone_mirror(self, show: bool) -> None:
+        """Qt main-thread slot for the interactive live Android phone mirror."""
+        if show:
+            if self._phone_mirror_win is None:
+                from gui.phone_mirror import PhoneMirrorWindow
+                self._phone_mirror_win = PhoneMirrorWindow()
+            self._phone_mirror_win.start_and_show()
+        elif self._phone_mirror_win is not None:
+            self._phone_mirror_win.stop_and_hide()
+
     def _open_memory_panel(self):
         ov = MemoryOverlay(parent=self.centralWidget())
         self._centre_overlay(ov)
@@ -3397,11 +3513,20 @@ class MainWindow(QMainWindow):
             self._mute_btn.set_look("mic", "MIC ACTIVE", "GREEN")
         self._refresh_status_strip()
 
+    def _show_operator_hint(self, text: str):
+        if text:
+            self._dock.set_right(f"LIVE  ·  {text}")
+            self._operator_hint_timer.start(4500)
+        else:
+            self._operator_hint_timer.stop()
+            self._dock.set_right("F4 MUTE  ·  F11 FULLSCREEN  ·  ESC INTERRUPT")
+
     def _on_live_response(self, mode: str, label: str, text: str) -> None:
         """Qt main-thread slot for streaming & finalizing assistant replies."""
         txt = str(text or "").strip()
         if not txt:
             return
+        self._operator_hint_timer.stop()
         if mode == "update":
             if hasattr(self, "_dock") and self._dock is not None:
                 snippet = txt.replace("\n", " ")[-72:]
@@ -3442,7 +3567,7 @@ class MainWindow(QMainWindow):
             pass
         if hasattr(self, "_log") and self._log is not None:
             self._log.clear()
-            self._log.append_log("SYS: Chat view cleared (archive preserved).")
+            self._log.append_log("SYS: Chat view cleared (important memories preserved; casual logs auto-expire in 7 days).")
 
     def _send(self):
         txt = self._input.text().strip()

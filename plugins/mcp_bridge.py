@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import shlex
 import sys
+import threading
+from concurrent.futures import Future
 
 from core import confirm as confirm_gate
 from core import mcp_client, outcome
@@ -73,15 +75,52 @@ def _parse_args(raw_args) -> list[str]:
     return [a.strip('"') for a in shlex.split(txt, posix=(sys.platform != "win32"))]
 
 
-def _execute_mcp_tool(cfg: dict, server: str, tool_name: str, arguments: dict) -> str:
+def _execute_mcp_tool(cfg: dict, server: str, tool_name: str, arguments: dict, timeout=15.0) -> str:
     try:
-        with mcp_client.MCPStdioClient(
-            cfg["command"], cfg.get("args") or [], cfg.get("env") or {}, timeout=15.0
-        ) as client:
+        with mcp_client.session(server, cfg, timeout=timeout) as client:
             raw = client.call_tool(tool_name, arguments)
-        return outcome.done(outcome.untrusted(f"mcp:{server}:{tool_name}", raw[:6000]))
+        return outcome.done("mcp_bridge") + "\n" + outcome.untrusted(f"mcp:{server}:{tool_name}", raw[:6000])
+    except (TimeoutError, ConnectionError):
+        return outcome.unverified("mcp_bridge", "MCP connection interrupted. Check the result before retrying.")
     except Exception as e:
         return outcome.failed("mcp_bridge", f"MCP '{server}/{tool_name}' failed: {e}")
+
+
+def _responsive(operation, player, label):
+    """Return fast results inline, delivering slow ones to the HUD exactly once."""
+    if player is None:
+        return operation()
+    future = Future()
+
+    def worker():
+        try:
+            result = operation()
+        except Exception as exc:
+            result = outcome.failed("mcp_bridge", str(exc))
+        future.set_result(result)
+
+    def deliver(completed):
+        result = completed.result()
+        try:
+            player.show_content(label, result)
+        except Exception:
+            player.write_log(f"{label} {result[:300]}")
+
+    threading.Thread(target=worker, daemon=True, name="mcp-operation").start()
+    try:
+        return future.result(timeout=2)
+    except TimeoutError:
+        future.add_done_callback(deliver)
+        return outcome.started("mcp_bridge", operation=label, delivery="HUD")
+
+
+def _list_tools(server, cfg, timeout):
+    with mcp_client.session(server, cfg, timeout=timeout) as client:
+        tools = client.list_tools()
+    if not tools:
+        return outcome.done(f"MCP server '{server}' exposes no tools.")
+    lines = [f"- {t.get('name')}: {str(t.get('description') or '')[:100]}" for t in tools[:30]]
+    return outcome.done("mcp_bridge") + "\n" + outcome.untrusted(f"mcp:{server}", "\n".join(lines))
 
 
 def run(parameters: dict, player=None, session_memory=None) -> str:
@@ -97,7 +136,7 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                     "add_server or edit config/mcp_servers.json."
                 )
             lines = [
-                f"- {name}: {cfg.get('command', '')} {' '.join(cfg.get('args') or [])}".strip()
+                f"- {name}: {cfg.get('command', '')}"
                 for name, cfg in servers.items()
             ]
             return outcome.done("Configured MCP servers:\n" + "\n".join(lines))
@@ -110,7 +149,7 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                 return outcome.failed("mcp_bridge", "server and command are required")
             args = _parse_args(params.get("args"))
             mcp_client.add_server(server, command, args)
-            return outcome.done(f"Added MCP server '{server}' ({command} {' '.join(args)}).")
+            return outcome.done(f"Added MCP server '{server}' ({command}).")
 
         if action == "remove_server":
             if not server:
@@ -122,19 +161,11 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         if not server or server not in servers:
             return outcome.failed("mcp_bridge", f"MCP server '{server}' is not configured")
         cfg = servers[server]
+        # Without a HUD there is no destination for a deferred result.
+        timeout = 15.0 if player is not None else 2.5
 
         if action == "list_tools":
-            with mcp_client.MCPStdioClient(
-                cfg["command"], cfg.get("args") or [], cfg.get("env") or {}, timeout=15.0
-            ) as client:
-                tools = client.list_tools()
-            if not tools:
-                return outcome.done(f"MCP server '{server}' exposes no tools.")
-            lines = [
-                f"- {t.get('name')}: {str(t.get('description') or '')[:100]}"
-                for t in tools[:30]
-            ]
-            return outcome.done(f"Tools on '{server}':\n" + "\n".join(lines))
+            return _responsive(lambda: _list_tools(server, cfg, timeout), player, f"MCP tools on {server}")
 
         if action == "call_tool":
             tool_name = str(params.get("tool_name") or "").strip()
@@ -145,8 +176,9 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
             if raw_arg_str:
                 try:
                     parsed = json.loads(raw_arg_str)
-                    if isinstance(parsed, dict):
-                        arguments = parsed
+                    if not isinstance(parsed, dict):
+                        return outcome.failed("mcp_bridge", "arguments_json must be an object")
+                    arguments = parsed
                 except Exception as e:
                     return outcome.failed("mcp_bridge", f"invalid arguments_json: {e}")
 
@@ -159,7 +191,10 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
                     run=lambda: _execute_mcp_tool(cfg, server, tool_name, arguments),
                     report=(lambda m: player.write_log(f"MCP: {m[:200]}")) if player else None,
                 )
-            return _execute_mcp_tool(cfg, server, tool_name, arguments)
+            return _responsive(
+                lambda: _execute_mcp_tool(cfg, server, tool_name, arguments, timeout),
+                player, f"MCP {server}/{tool_name}",
+            )
 
         return outcome.failed("mcp_bridge", f"unknown action '{action}'")
     except Exception as e:

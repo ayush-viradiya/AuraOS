@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "JARVIS Chrome Bridge",
+  "version": "1.0.0",
+  "description": "Manages Chrome tabs and reads visible checklists on request with tab access.",
+  "action": { "default_title": "Grant AuraOS access to this tab" },
+  "permissions": [
+    "tabs",
+    "activeTab",
+    "scripting",
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "service_worker.js"
+  }
+}

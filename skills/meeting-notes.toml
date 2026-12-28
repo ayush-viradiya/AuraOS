@@ -1,0 +1,14 @@
+name = "meeting-notes"
+version = "1.0.0"
+category = "productivity"
+description = "Turn a raw transcript or notes into structured decisions and action items."
+inputs = ["source"]
+required_tools = ["knowledge_vault"]
+
+[[steps]]
+kind = "memory_search"
+query = "{source}"
+
+[[steps]]
+kind = "note"
+text = "Structure meeting notes, decisions, and action items for {source}"

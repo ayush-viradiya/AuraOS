@@ -91,13 +91,35 @@ def _live_desktop_snapshot() -> str:
         u32 = ctypes.windll.user32
         hwnd = u32.GetForegroundWindow()
         if hwnd:
+            from core import behavior_guard, privacy_guard
+            # Count sampled focus changes without keeping window titles.
+            behavior_guard.guard().record_window_title(str(hwnd))
             length = u32.GetWindowTextLengthW(hwnd)
             if length > 0:
                 buf = ctypes.create_unicode_buffer(length + 1)
                 u32.GetWindowTextW(hwnd, buf, length + 1)
-                title = " ".join(buf.value.split())[:70]
+                title = ("[private]" if privacy_guard.is_sensitive_title(buf.value)
+                         else " ".join(buf.value.split())[:70])
                 if title:
                     parts.append(f"Active window: {title}")
+                # Feed friendly app-name transitions ONLY (never window titles!) into Dream Engine.
+                if not privacy_guard.is_sensitive_title(buf.value):
+                    try:
+                        import psutil
+                        import win32process
+                        from core import dream_engine, windows_sense
+                        _, pid = win32process.GetWindowThreadProcessId(hwnd)
+                        raw_exe = psutil.Process(pid).name()
+                        clean_app = windows_sense.canonical_app_name(
+                            raw_exe[:-4] if raw_exe.lower().endswith(".exe") else raw_exe
+                        )
+                        prev_app = getattr(_live_desktop_snapshot, "_last_app", "")
+                        if clean_app and prev_app and clean_app != prev_app:
+                            dream_engine.record_transition(prev_app, clean_app)
+                        if clean_app:
+                            _live_desktop_snapshot._last_app = clean_app
+                    except Exception:
+                        pass
     except Exception:
         pass
 

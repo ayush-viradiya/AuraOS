@@ -309,16 +309,39 @@ def _detect_head_gesture(yaw_hist: list[float], pitch_hist: list[float]) -> str:
 
 
 def _target_brightness_for_luma(luma: float, hour: int | None = None) -> int:
-    """Compute comfortable target brightness (25-90%) from background room luma + hour."""
+    """Compute comfortable target brightness (25-90%) from background room luma,
+    real local sunrise/sunset & cloud cover % (via live_location when available)."""
     h = datetime.now().hour if hour is None else int(hour)
     is_night = (h >= 22 or h <= 6)
-    if luma < 60.0:
-        return 25 if is_night else 35
-    if luma < 95.0:
-        return 40 if is_night else 55
-    if luma < 130.0:
-        return 60 if is_night else 75
-    return 75 if is_night else 90
+    cloud_dim = 0
+    if hour is None:
+        try:
+            from core import live_location as _ll
+            snap = _ll._load_cached_snapshot()
+            w = (snap.get("weather") or {}) if snap.get("ok") else {}
+            if "is_day" in w:
+                is_night = not bool(w["is_day"])
+            if not is_night and w.get("cloud_pct") is not None and int(w["cloud_pct"]) >= 75:
+                cloud_dim = -6
+        except Exception:
+            pass
+    norm = max(0.0, min(1.0, (float(luma) - 25.0) / 165.0))
+    base = int(round(30 + norm * 55)) + cloud_dim
+    if is_night:
+        base = min(base, 58)
+    return max(25, min(90, base))
+
+
+def _is_known_guest_face(embedding) -> str:
+    """Return 'Name (role)' if a second face belongs to an enrolled family/friend, else ''."""
+    try:
+        from core import face_memory as fm
+        res = fm.match_face(embedding, strict=False, owner_only=False)
+        if res.status == "known" and res.role in ("family", "friend", "trusted", "colleague"):
+            return f"{res.name} ({res.role})"
+    except Exception:
+        pass
+    return ""
 
 
 def _media_play_pause() -> None:

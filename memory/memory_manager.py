@@ -421,6 +421,35 @@ def all_entries_for_ui() -> list[dict]:
     rows.sort(key=lambda r: (r["updated"] or "0000-00-00"), reverse=True)
     return rows
 
+def save_conversation_fact(category: str, key: str, value: str, replaces=None) -> str:
+    """Compare project values and commit under the same lock as other memory edits."""
+    from core import outcome
+
+    if not all(isinstance(s, str) and s.strip() for s in (category, key, value)):
+        return outcome.failed("save_memory", "A category, key and value are required.")
+    category, key, value = category.strip().lower(), key.strip(), value.strip()
+    if category not in _empty_memory():
+        return outcome.failed("save_memory", "Unknown memory category.")
+    with _lock:
+        # A parse failure must not turn a single edit into an empty store.
+        memory = json.loads(MEMORY_PATH.read_text(encoding="utf-8")) if MEMORY_PATH.exists() else {}
+        current = _entry_value(memory.get(category, {}).get(key))
+        if current == value:
+            return outcome.done("save_memory", changed=False)
+        if category == "projects" and (current or replaces is not None) and current != replaces:
+            return (outcome.ask("save_memory", "Which project value should I keep?") + "\n"
+                    + outcome.untrusted("project-values", json.dumps(
+                        {"key": key, "stored": current, "proposed": value}, ensure_ascii=False)))
+        if len(value) > MAX_VALUE_LENGTH:
+            return outcome.failed("save_memory", f"Shorten the fact to {MAX_VALUE_LENGTH} characters.")
+        _recursive_update(memory, {category: {key: {"value": value}}})
+        _save_memory_unlocked(memory)
+        written = _load_memory_unlocked()
+        if _entry_value(written.get(category, {}).get(key)) != value:
+            return outcome.failed("save_memory", "Could not verify that the fact was stored.")
+    return outcome.done("save_memory", changed=True)
+
+
 def remember(key: str, value: str, category: str = "notes") -> str:
     valid = {"identity", "preferences", "projects", "relationships", "wishes", "notes"}
     if category not in valid:

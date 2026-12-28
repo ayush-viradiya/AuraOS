@@ -20,8 +20,8 @@ def bridge_dir() -> Path:
         base = Path(os.environ.get(
             "LOCALAPPDATA", Path.home() / "AppData" / "Local"
         ))
-        return base / "Mark-LVII" / "JarvisChromeBridge"
-    return Path.home() / ".local" / "share" / "mark-lvii" / "chrome-bridge"
+        return base / "AuraOS" / "JarvisChromeBridge"
+    return Path.home() / ".local" / "share" / "auraos" / "chrome-bridge"
 
 
 def host_installed() -> bool:

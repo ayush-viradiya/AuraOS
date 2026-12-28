@@ -28,6 +28,10 @@ PLUGIN = {
                 "type": "STRING",
                 "description": "One of: screen, file",
             },
+            "receiver": {
+                "type": "STRING",
+                "description": "Authorized numeric Telegram chat ID when multiple destinations exist.",
+            },
             "file_path": {
                 "type": "STRING",
                 "description": "Optional file path for action='file' (defaults to attached or recently copied file).",
@@ -38,23 +42,15 @@ PLUGIN = {
 }
 
 
-def _resolve_chat_and_loop():
+def _resolve_chat_and_loop(receiver=""):
     from core import telegram
     mgr = telegram.manager()
     if mgr is None:
         return None, None, None, "Telegram remote manager is not running"
-    status = mgr.status()
-    chat_id = status.get("chat_id")
-    if not chat_id:
-        ids = mgr._authorized_chat_ids()
-        if ids:
-            chat_id = next(iter(ids))
-    if not chat_id:
-        uids = mgr._authorized_ids()
-        if uids:
-            chat_id = next(iter(uids))
-    if not chat_id:
-        return None, None, None, "no active or authorized Telegram chat ID"
+    try:
+        chat_id = mgr.resolve_tool_chat(receiver)
+    except ValueError as exc:
+        return None, None, None, str(exc)
     loop = getattr(mgr, "_loop", None)
     if not loop or not loop.is_running():
         return None, None, None, "Telegram event loop is not running"
@@ -81,7 +77,7 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         params = parameters or {}
         action = str(params.get("action") or "screen").strip().lower()
 
-        mgr, chat_id, loop, err = _resolve_chat_and_loop()
+        mgr, chat_id, loop, err = _resolve_chat_and_loop(params.get("receiver"))
         if err:
             return outcome.failed("telegram_beam", err)
 
@@ -116,5 +112,7 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
             )
 
         return outcome.failed("telegram_beam", f"unknown action '{action}'")
+    except TimeoutError:
+        return outcome.unverified("telegram_beam", "Upload is still pending. Check before retrying.")
     except Exception as e:
         return outcome.failed("telegram_beam", f"{type(e).__name__}: {e}")

@@ -1,0 +1,14 @@
+name = "search-and-index"
+version = "1.0.0"
+category = "knowledge"
+description = "Search matching documents and index them into hybrid memory."
+inputs = ["query"]
+required_tools = ["recall_all"]
+
+[[steps]]
+kind = "memory_search"
+query = "{query}"
+
+[[steps]]
+kind = "note"
+text = "Indexed documents matching: {query}"

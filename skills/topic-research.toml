@@ -1,0 +1,14 @@
+name = "topic-research"
+version = "1.0.0"
+category = "research"
+description = "Research a topic across local memory and web search, then synthesize."
+inputs = ["topic"]
+required_tools = ["recall_all", "web_search"]
+
+[[steps]]
+kind = "memory_search"
+query = "{topic}"
+
+[[steps]]
+kind = "note"
+text = "Synthesize prior memory and live sources for {topic}"

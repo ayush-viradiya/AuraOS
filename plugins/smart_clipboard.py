@@ -7,29 +7,35 @@ explain, translate, draft_reply, or analyze.
 """
 from __future__ import annotations
 
+import base64
 import json
 import re
+import time
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
-from core import gemini, outcome
+from core import gemini, outcome, redaction
 from core.undo import push_undo
 
 PLUGIN = {
     "name": "smart_clipboard",
     "description": (
-        "Smart Context Clipboard Automator: inspects what you just copied "
-        "(error traceback, JSON, URL, code, or email/text) and can debug, "
-        "pretty-format JSON, explain, translate, draft a reply, or synthesize "
-        "your last N copied snippets into clean notes/tables. "
-        "Actions: analyze, format_json, debug, explain, translate, draft_reply, synthesize."
+        "Smart Context Clipboard Automator with secret-leak redaction: inspects what you "
+        "just copied (error traceback, JSON, JWT token, URL, code, or email/text) and can "
+        "debug, pretty-format JSON, decode JWT offline, clean tracking URLs, explain, "
+        "translate, draft a reply, or synthesize your last N copied snippets. "
+        "Actions: analyze, format_json, decode_jwt, clean_url, debug, explain, translate, draft_reply, synthesize."
     ),
     "tier": "extra",
-    "brief": "Analyze, debug, format JSON, explain, translate, reply, or synthesize multiple copies.",
+    "brief": "Analyze, debug, format JSON, decode JWT offline, clean URLs, explain, translate & reply.",
     "parameters": {
         "type": "OBJECT",
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "One of: analyze, format_json, debug, explain, translate, draft_reply, synthesize",
+                "description": (
+                    "One of: analyze, format_json, decode_jwt, clean_url, debug, explain, "
+                    "translate, draft_reply, synthesize"
+                ),
             },
             "count": {
                 "type": "INTEGER",
@@ -53,10 +59,53 @@ PLUGIN = {
 }
 
 
+_TRACKING_PARAMS = frozenset({
+    "fbclid", "gclid", "dclid", "msclkid", "mc_eid", "mc_cid", "igshid",
+    "si", "feature", "ref", "ref_src", "ref_url", "spm",
+})
+
+
+def _b64url_json(part: str) -> dict:
+    padded = part + "=" * (-len(part) % 4)
+    return json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+
+
+def decode_jwt_offline(token: str) -> dict:
+    parts = token.strip().split(".")
+    if len(parts) != 3:
+        raise ValueError("not a 3-part JWT")
+    header = _b64url_json(parts[0])
+    payload = _b64url_json(parts[1])
+    exp = payload.get("exp")
+    exp_info = ""
+    if isinstance(exp, (int, float)):
+        expired = time.time() > float(exp)
+        exp_info = f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(float(exp)))} ({'EXPIRED' if expired else 'VALID'})"
+    return {"header": header, "payload": payload, "expiry": exp_info}
+
+
+def clean_tracking_url(url: str) -> tuple[str, int]:
+    parsed = urlparse(url.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("not a valid http/https URL")
+    kept = []
+    removed = 0
+    for k, v in parse_qsl(parsed.query, keep_blank_values=True):
+        kl = k.lower()
+        if kl.startswith("utm_") or kl in _TRACKING_PARAMS:
+            removed += 1
+        else:
+            kept.append((k, v))
+    cleaned = urlunparse(parsed._replace(query=urlencode(kept, doseq=True)))
+    return cleaned, removed
+
+
 def _classify_text(txt: str) -> str:
     s = txt.strip()
     if not s:
         return "empty"
+    if re.match(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$", s):
+        return "jwt"
     if (s.startswith("{") and s.endswith("}")) or (s.startswith("[") and s.endswith("]")):
         try:
             json.loads(s)
@@ -94,16 +143,41 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
             return outcome.failed("smart_clipboard", "your clipboard is empty")
 
         if action == "analyze":
+            has_secret = redaction.contains_secret(raw)
             suggestions = {
+                "jwt": "decode_jwt (offline — never sent to cloud!)",
                 "traceback": "debug, explain",
                 "json": "format_json, explain",
-                "url": "explain (or open/fetch with shadow_browser)",
+                "url": "clean_url, explain",
                 "code": "explain, debug",
                 "text": "translate, draft_reply, explain",
             }.get(kind, "explain")
+            sec_note = " WARNING: contains secret/token (will be redacted before any cloud call)." if has_secret else ""
             return outcome.done(
-                f"Clipboard holds {kind} ({len(raw)} chars). Suggested actions: {suggestions}."
+                f"Clipboard holds {kind} ({len(raw)} chars). Suggested actions: {suggestions}.{sec_note}"
             )
+
+        if action == "decode_jwt":
+            try:
+                decoded = decode_jwt_offline(raw)
+            except Exception as e:
+                return outcome.failed("smart_clipboard", f"clipboard is not a valid JWT: {e}")
+            pretty = json.dumps(decoded, indent=2, ensure_ascii=False)
+            if player:
+                player.show_content("Decoded JWT (Offline)", pretty[:4000])
+            exp_note = f" Expiry: {decoded['expiry']}." if decoded["expiry"] else ""
+            return outcome.done(f"Decoded JWT offline (never sent to cloud).{exp_note}")
+
+        if action == "clean_url":
+            try:
+                cleaned, removed = clean_tracking_url(raw)
+            except Exception as e:
+                return outcome.failed("smart_clipboard", f"clipboard is not a valid URL: {e}")
+            if removed > 0:
+                _write_clip_with_undo(cleaned, raw, "clean tracking params from URL")
+            if player:
+                player.show_content("Cleaned URL", f"{cleaned}\n\nRemoved {removed} tracking parameter(s).")
+            return outcome.done(f"Removed {removed} tracking parameter(s)." + (" Clean URL copied." if removed else ""))
 
         if action == "format_json":
             try:
@@ -135,14 +209,16 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
             snippets = snippets[:n]
             if not snippets:
                 return outcome.failed("smart_clipboard", "no copied snippets found to synthesize")
-            joined = "\n\n---\n".join(f"[{i}] {s[:1500]}" for i, s in enumerate(snippets, 1))
+            # Redact secrets before sending copied snippets to any cloud model!
+            safe_snippets = [redaction.redact(s[:1500]) for s in snippets]
+            joined = "\n\n---\n".join(f"[{i}] {s}" for i, s in enumerate(safe_snippets, 1))
             syn_prompt = (
-                f"Combine these {len(snippets)} copied snippets into a clean, well-structured {style} output "
+                f"Combine these {len(safe_snippets)} copied snippets into a clean, well-structured {style} output "
                 "without losing key facts or numbers:\n\n" + outcome.untrusted("clipboard", joined)
             )
             res = gemini.text(syn_prompt, tier=gemini.SMART, timeout_ms=20_000)
             if not res:
-                res = "\n".join(f"- {s[:300]}" for s in snippets)
+                res = "\n".join(f"- {s[:300]}" for s in safe_snippets)
             if bool(params.get("copy_result", True)):
                 _write_clip_with_undo(res, raw, "synthesize clipboard snippets")
             if player:
@@ -159,10 +235,15 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         if action not in prompts:
             return outcome.failed("smart_clipboard", f"unknown action '{action}'")
 
-        wrapped = outcome.untrusted("clipboard", raw[:8000])
+        # Always scrub secrets/tokens/OTPs/cards before sending clipboard to cloud AI!
+        had_secret = redaction.contains_secret(raw)
+        safe_clip = redaction.redact(raw[:8000])
+        wrapped = outcome.untrusted("clipboard", safe_clip)
         res = gemini.text(prompts[action] + wrapped, tier=gemini.SMART, timeout_ms=20_000)
         if not res:
             return outcome.failed("smart_clipboard", "model could not process the clipboard right now")
+        if had_secret:
+            res = "[Note: detected secret/token in clipboard was masked before analysis.]\n\n" + res
 
         copy_res = params.get("copy_result")
         if copy_res is None:

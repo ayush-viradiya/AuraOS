@@ -1,0 +1,14 @@
+name = "lecture-to-flashcards"
+version = "1.0.0"
+category = "aura_exclusive"
+description = "Convert WASAPI audio lecture notes into SM-2 spaced-repetition flashcards."
+inputs = ["topic"]
+required_tools = ["system_audio_copilot", "ai_professor"]
+
+[[steps]]
+kind = "memory_search"
+query = "{topic}"
+
+[[steps]]
+kind = "note"
+text = "Convert lecture notes on {topic} into SM-2 flashcard deck"

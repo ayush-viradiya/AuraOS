@@ -153,6 +153,18 @@ class LogWidget(QTextEdit):
     def append_log(self, text: str):
         self._sig.emit(text)
 
+    def clear(self):
+        """Stop any pending typewriter animation and drop queued old lines."""
+        try:
+            self._tmr.stop()
+        except Exception:
+            pass
+        self._queue.clear()
+        self._typing = False
+        self._text = ""
+        self._pos = 0
+        super().clear()
+
     def _enqueue(self, text: str):
         self._queue.append(text)
         if not self._typing:
@@ -1819,4 +1831,310 @@ class FrameDecor(QWidget):
         top.setColorAt(1.0, with_alpha(C.PRI, 0.0))
         p.setPen(QPen(QBrush(top), 1.4))
         p.drawLine(QLineF(W * 0.25, 1.0, W * 0.75, 1.0))
+        p.end()
+
+
+class LocationWeatherCard(QWidget):
+    """Compact, theme-aware HUD telemetry card for live location, coordinates,
+    hyper-local weather, AQI, sunrise/sunset, and advisory alerts."""
+
+    clicked = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._data: dict = {}
+        self._hover = False
+        self._loading = True
+        self.setFixedHeight(124)
+        self.setMinimumWidth(200)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMouseTracking(True)
+        self.setToolTip("Click for detailed live location & weather report")
+
+    def set_loading(self, loading: bool) -> None:
+        self._loading = bool(loading)
+        self.update()
+
+    def set_data(self, data: dict) -> None:
+        if not isinstance(data, dict):
+            return
+        self._data = dict(data)
+        self._loading = False
+        try:
+            w = self._data.get("weather") or {}
+            lines = []
+            if self._data.get("short_place"):
+                lines.append(str(self._data["short_place"]))
+            if self._data.get("address"):
+                lines.append(str(self._data["address"]))
+            if self._data.get("coords_text"):
+                lines.append(f"Coords: {self._data['coords_text']} ({self._data.get('source_badge', '')})")
+            if w.get("temp_c") is not None:
+                lines.append(
+                    f"Weather: {w.get('temp_c')}°C (feels {w.get('feels_c', '--')}°C), "
+                    f"{w.get('condition', '')}, humidity {w.get('humidity_pct', '--')}%, "
+                    f"pressure {w.get('pressure_hpa', '--')} hPa, cloud {w.get('cloud_pct', '--')}%"
+                )
+            if w.get("aqi") is not None:
+                lines.append(
+                    f"Air Quality: AQI {w['aqi']} ({w.get('aqi_label', '')}) | "
+                    f"PM2.5 {w.get('pm25', '--')} | PM10 {w.get('pm10', '--')}"
+                )
+            if self._data.get("advisory"):
+                lines.append(f"Alert: {self._data['advisory']}")
+            if self._data.get("updated_at"):
+                lines.append(f"Updated: {self._data['updated_at']}  (click for full report)")
+            self.setToolTip("\n".join(lines))
+        except Exception:
+            pass
+        self.update()
+
+    def enterEvent(self, e):
+        self._hover = True
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._hover = False
+        self.update()
+        super().leaveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mouseReleaseEvent(e)
+
+    def _paint_weather_icon(self, p: QPainter, icon: str, cx: float, cy: float, r: float) -> None:
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if icon in ("clear", "partly_cloudy"):
+            sun_col = qcol(C.ACC2)
+            # Soft radial aura behind sun
+            aura = QRadialGradient(cx - (r * 0.2 if icon == "partly_cloudy" else 0),
+                                   cy - (r * 0.16 if icon == "partly_cloudy" else 0), r * 1.15)
+            aura.setColorAt(0.0, with_alpha(C.ACC2, 0.28))
+            aura.setColorAt(1.0, with_alpha(C.ACC2, 0.0))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(aura))
+            p.drawEllipse(QPointF(cx, cy), r * 1.15, r * 1.15)
+            sx = cx - (r * 0.22 if icon == "partly_cloudy" else 0)
+            sy = cy - (r * 0.18 if icon == "partly_cloudy" else 0)
+            sr = r * (0.34 if icon == "partly_cloudy" else 0.44)
+            p.setPen(QPen(sun_col, 1.5))
+            for i in range(8):
+                a = math.radians(i * 45)
+                p.drawLine(
+                    QPointF(sx + math.cos(a) * (sr + 3), sy + math.sin(a) * (sr + 3)),
+                    QPointF(sx + math.cos(a) * (sr + 6.5), sy + math.sin(a) * (sr + 6.5)),
+                )
+            p.setBrush(QBrush(with_alpha(C.ACC2, 0.35)))
+            p.drawEllipse(QPointF(sx, sy), sr, sr)
+
+        if icon in ("night", "night_cloudy"):
+            mx = cx - (r * 0.18 if icon == "night_cloudy" else 0)
+            my = cy - (r * 0.12 if icon == "night_cloudy" else 0)
+            mr = r * 0.48
+            moon = QPainterPath()
+            moon.addEllipse(QPointF(mx, my), mr, mr)
+            cut = QPainterPath()
+            cut.addEllipse(QPointF(mx + mr * 0.42, my - mr * 0.22), mr * 0.85, mr * 0.85)
+            cres = moon.subtracted(cut)
+            p.setPen(QPen(qcol(C.PRI), 1.4))
+            p.setBrush(QBrush(with_alpha(C.PRI, 0.22)))
+            p.drawPath(cres)
+            # tiny star dots
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(qcol(C.TEXT)))
+            p.drawEllipse(QPointF(mx + mr * 0.65, my - mr * 0.45), 1.3, 1.3)
+            p.drawEllipse(QPointF(mx + mr * 0.9, my + mr * 0.05), 1.0, 1.0)
+
+        if icon in ("partly_cloudy", "night_cloudy", "cloudy", "rain", "storm"):
+            ox = cx + (r * 0.12 if icon in ("partly_cloudy", "night_cloudy") else 0.0)
+            oy = cy + (r * 0.18 if icon in ("partly_cloudy", "night_cloudy") else (r * -0.02 if icon in ("rain", "storm") else r * 0.08))
+            s = r * 0.85
+            # Smooth union of rounded base + two upper lobes (no stray closing chords)
+            union = QPainterPath()
+            union.addRoundedRect(QRectF(ox - s * 0.82, oy - s * 0.12, s * 1.64, s * 0.54), s * 0.27, s * 0.27)
+            lobe1 = QPainterPath()
+            lobe1.addEllipse(QPointF(ox - s * 0.24, oy - s * 0.20), s * 0.40, s * 0.40)
+            lobe2 = QPainterPath()
+            lobe2.addEllipse(QPointF(ox + s * 0.28, oy - s * 0.08), s * 0.30, s * 0.30)
+            cloud = union.united(lobe1).united(lobe2)
+            p.setPen(QPen(qcol(C.TEXT), 1.35))
+            p.setBrush(QBrush(blend(C.PRI, 0.22, C.PANEL2)))
+            p.drawPath(cloud)
+
+        if icon == "rain":
+            p.setPen(QPen(qcol(C.PRI), 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            for dx in (-7, 0, 7):
+                p.drawLine(QPointF(cx + dx, cy + r * 0.30), QPointF(cx + dx - 2.5, cy + r * 0.62))
+
+        if icon == "storm":
+            bolt = QPolygonF([
+                QPointF(cx + 2, cy + r * 0.18),
+                QPointF(cx - 4, cy + r * 0.46),
+                QPointF(cx + 1, cy + r * 0.46),
+                QPointF(cx - 2, cy + r * 0.72),
+                QPointF(cx + 6, cy + r * 0.38),
+                QPointF(cx + 1, cy + r * 0.38),
+            ])
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(qcol(C.ACC2)))
+            p.drawPolygon(bolt)
+
+        if icon == "fog":
+            p.setPen(QPen(qcol(C.TEXT_DIM), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            for i, dy in enumerate((-7, -1, 5, 11)):
+                pad = 2 if i % 2 == 0 else -2
+                p.drawLine(QPointF(cx - r * 0.65 + pad, cy + dy), QPointF(cx + r * 0.65 + pad, cy + dy))
+
+        if icon == "snow":
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(qcol(C.TEXT)))
+            for dx, dy in ((-7, -3), (4, -6), (-2, 4), (7, 6), (-8, 8)):
+                p.drawEllipse(QPointF(cx + dx, cy + dy), 2.0, 2.0)
+
+        p.restore()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        if not p.isActive():
+            return
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        W, H = float(self.width()), float(self.height())
+
+        if self._hover:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(with_alpha(C.PRI, 0.05)))
+            p.drawRoundedRect(QRectF(0, 0, W, H), 3, 3)
+
+        d = self._data
+        w = d.get("weather") or {}
+        if not d or not d.get("ok"):
+            p.setFont(px_font(10, QFont.Weight.DemiBold, spacing=1.2))
+            p.setPen(QPen(qcol(C.PRI if self._loading else C.TEXT_DIM)))
+            msg = "ACQUIRING LIVE LOCATION..." if self._loading else "LOCATION UNAVAILABLE — CLICK ↻"
+            p.drawText(QRectF(0, 0, W, H), Qt.AlignmentFlag.AlignCenter, msg)
+            p.end()
+            return
+
+        # ── Row 1: Weather Hero (0..52) ──────────────────────────────────────
+        icon_key = str(w.get("icon") or "clear")
+        self._paint_weather_icon(p, icon_key, 24.0, 25.0, 20.0)
+
+        temp = w.get("temp_c")
+        temp_str = f"{temp:.0f}°" if temp is not None else "--°"
+        p.setFont(px_font(26, QFont.Weight.Bold, mono=True))
+        p.setPen(QPen(qcol(C.WHITE)))
+        tw = p.fontMetrics().horizontalAdvance(temp_str)
+        p.drawText(QRectF(52, 2, tw + 6, 32), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, temp_str)
+
+        p.setFont(px_font(10, QFont.Weight.DemiBold))
+        p.setPen(QPen(qcol(C.PRI)))
+        p.drawText(QRectF(52 + tw - 1, 7, 16, 14), Qt.AlignmentFlag.AlignLeft, "C")
+
+        cond = str(w.get("condition") or "—").upper()
+        p.setFont(px_font(9, QFont.Weight.DemiBold, spacing=0.8))
+        p.setPen(QPen(qcol(C.TEXT)))
+        p.drawText(QRectF(53, 33, max(40.0, W - 135), 14),
+                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                   p.fontMetrics().elidedText(cond, Qt.TextElideMode.ElideRight, int(max(40.0, W - 135))))
+
+        # Right side of Row 1: High/Low + AQI Pill
+        hi = w.get("max_c")
+        lo = w.get("min_c")
+        hl_txt = f"↑{hi:.0f}°  ↓{lo:.0f}°" if (hi is not None and lo is not None) else "-- / --"
+        p.setFont(px_font(9, QFont.Weight.Medium, mono=True))
+        p.setPen(QPen(qcol(C.TEXT_DIM)))
+        p.drawText(QRectF(W - 96, 5, 96, 14), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, hl_txt)
+
+        aqi = w.get("aqi")
+        aqi_tone = str(w.get("aqi_tone") or "TEXT_DIM")
+        aqi_col = qcol(_pal(aqi_tone) or C.TEXT_DIM)
+        aqi_txt = f"AQI {aqi}" if aqi is not None else "AQI --"
+        pill_w, pill_h = 62.0, 17.0
+        pill = QRectF(W - pill_w, 24, pill_w, pill_h)
+        p.setBrush(QBrush(with_alpha(aqi_col, 0.14)))
+        p.setPen(QPen(with_alpha(aqi_col, 0.65), 1))
+        p.drawRoundedRect(pill, 2.5, 2.5)
+        p.setFont(px_font(8, QFont.Weight.Bold, mono=True, spacing=0.5))
+        p.setPen(QPen(aqi_col))
+        p.drawText(pill, Qt.AlignmentFlag.AlignCenter, aqi_txt)
+
+        # Subtle gradient hairline divider
+        div = QLinearGradient(0, 52, W, 52)
+        div.setColorAt(0.0, with_alpha(C.PRI, 0.45))
+        div.setColorAt(0.65, with_alpha(C.PRI, 0.16))
+        div.setColorAt(1.0, with_alpha(C.PRI, 0.0))
+        p.setPen(QPen(QBrush(div), 1))
+        p.drawLine(QLineF(0, 52.5, W, 52.5))
+
+        # ── Row 2: Live Place + Coordinates (57..91) ─────────────────────────
+        dot_col = qcol(C.GREEN if d.get("source") in ("windows_gps", "windows_wifi", "windows_cellular", "pinned") else C.AMB)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(with_alpha(dot_col, 0.28)))
+        p.drawEllipse(QPointF(6.5, 66.5), 5.5, 5.5)
+        p.setBrush(QBrush(dot_col))
+        p.drawEllipse(QPointF(6.5, 66.5), 2.5, 2.5)
+
+        place = str(d.get("short_place") or d.get("city") or "Unknown")
+        p.setFont(px_font(11, QFont.Weight.Bold))
+        p.setPen(QPen(qcol(C.WHITE)))
+        p.drawText(QRectF(16, 58, W - 20, 17),
+                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                   p.fontMetrics().elidedText(place, Qt.TextElideMode.ElideRight, int(W - 20)))
+
+        region = str(d.get("region_line") or "")
+        coords = str(d.get("coords_text") or "").replace("  ", " ")
+        p.setFont(px_font(8, QFont.Weight.Normal, mono=True))
+        coords_w = float(p.fontMetrics().horizontalAdvance(coords)) + 6.0
+        region_w = max(40.0, W - 16.0 - coords_w - 8.0)
+        p.setPen(QPen(qcol(C.TEXT_DIM)))
+        p.drawText(QRectF(16, 75, region_w, 14),
+                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                   p.fontMetrics().elidedText(region, Qt.TextElideMode.ElideRight, int(region_w)))
+        p.setPen(QPen(qcol(C.PRI_DIM)))
+        p.drawText(QRectF(W - coords_w, 75, coords_w, 14),
+                   Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, coords)
+
+        # ── Row 3: 4-Stat Micro Telemetry Bar (93..122) ──────────────────────
+        bar = QRectF(0, 93, W, 29)
+        p.setBrush(QBrush(with_alpha(C.PRI_GHO, 0.55)))
+        p.setPen(QPen(with_alpha(C.BORDER_B, 0.55), 1))
+        p.drawRoundedRect(bar, 2.5, 2.5)
+
+        hum = f"{w.get('humidity_pct')}%" if w.get("humidity_pct") is not None else "--"
+        wind = f"{w.get('wind_kmh', 0):.0f}k/h" if w.get("wind_kmh") is not None else "--"
+        rain = f"{w.get('rain_pct', 0)}%"
+        sun_rise = w.get("sunrise", "--")
+        sun_set = w.get("sunset", "--")
+        if w.get("is_day", True):
+            sun_lbl, sun_val, sun_col = "SUNSET", f"↓{sun_set}", C.ACC2
+        else:
+            sun_lbl, sun_val, sun_col = "SUNRISE", f"↑{sun_rise}", C.PRI
+        stats = (
+            ("HUM", hum, C.TEXT),
+            ("WIND", wind, C.TEXT),
+            ("RAIN", rain, C.PRI if int(w.get("rain_pct") or 0) >= 40 else C.TEXT),
+            (sun_lbl, sun_val, sun_col),
+        )
+        col_w = W / 4.0
+        for i, (k, v, col_hex) in enumerate(stats):
+            x0 = i * col_w
+            if i > 0:
+                p.setPen(QPen(with_alpha(C.BORDER_B, 0.45), 1))
+                p.drawLine(QLineF(x0, 98, x0, 117))
+            p.setFont(px_font(7, QFont.Weight.DemiBold, spacing=0.9))
+            p.setPen(QPen(qcol(C.TEXT_DIM)))
+            p.drawText(QRectF(x0, 95, col_w, 11), Qt.AlignmentFlag.AlignCenter, k)
+            p.setFont(px_font(9, QFont.Weight.Bold, mono=True))
+            p.setPen(QPen(qcol(col_hex)))
+            p.drawText(QRectF(x0, 106, col_w, 14), Qt.AlignmentFlag.AlignCenter, v)
+
+        # Tiny alert dot if weather/AQI advisory active (aligned with place row)
+        if d.get("advisory"):
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(qcol(C.AMB)))
+            p.drawEllipse(QPointF(W - 4.5, 66.5), 2.8, 2.8)
+
         p.end()

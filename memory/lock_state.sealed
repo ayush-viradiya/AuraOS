@@ -1,0 +1,19 @@
+{
+  "hmac": "eef3905ee7c5c6d7889894057a3afb0ade8e168d7fb119f23b116e46a29fdb32",
+  "payload": {
+    "code_hashes": {},
+    "failed_attempts": 0,
+    "high_alert": false,
+    "holders": {},
+    "last_fail_at": "2026-12-26 14:24:41",
+    "last_fail_kind": "spoof",
+    "last_tamper": "",
+    "locked": false,
+    "locked_at": "",
+    "lockout_until": 0.0,
+    "reason": "owner_face",
+    "seq": 69,
+    "strict_hours": false,
+    "version": 1
+  }
+}

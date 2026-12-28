@@ -1,0 +1,10 @@
+name = "data-analyze"
+version = "1.0.0"
+category = "docs"
+description = "Analyze a CSV or spreadsheet file and summarize key insights."
+inputs = ["file_path"]
+required_tools = ["file_processor"]
+
+[[steps]]
+kind = "note"
+text = "Analyze dataset {file_path} for trends, outliers, and stats"

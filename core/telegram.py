@@ -194,6 +194,29 @@ class TelegramRemote:
             if match
         }
 
+    def resolve_tool_chat(self, receiver: str = "", source_chat: Optional[int] = None) -> int:
+        """Resolve an outgoing tool request without guessing between conversations."""
+        raw = str(receiver or "").strip().lower()
+        explicit = int(raw) if re.fullmatch(r"-?[0-9]+", raw) else None
+        if explicit is None and raw not in {
+            "", "me", "self", "myself", "bot", "telegram", "telegram bot",
+            "aura", "jarvis", "current chat", "authorized chat", "current authorized chat",
+        }:
+            raise ValueError("Use an authorized numeric Telegram chat ID or the current chat.")
+        chats = self._authorized_chat_ids()
+        # source_chat comes from an authenticated incoming Telegram turn.
+        if source_chat is not None:
+            source = int(source_chat)
+            if (chats and source not in chats) or (explicit is not None and explicit != source):
+                raise ValueError("Telegram replies must stay in the authorized source chat.")
+            return source
+        allowed = chats or self._authorized_ids()
+        if explicit is not None and explicit in allowed:
+            return explicit
+        if explicit is None and len(allowed) == 1:
+            return next(iter(allowed))
+        raise ValueError("Specify one authorized Telegram chat ID. No destination was selected.")
+
     def _is_authorized(self, message: dict) -> bool:
         user = message.get("from") or {}
         chat = message.get("chat") or {}
@@ -658,6 +681,48 @@ class TelegramRemote:
             except Exception as e:
                 await self._send_text(chat_id, f"Webcam snapshot failed: {e}")
             return True
+        if command in ("/lockdown", "/threat", "/intruders", "/sec_check", "/away_lock") and not get_plugin_enabled("face_lock"):
+            await self._send_text(chat_id, "Face Lock is disabled.")
+            return True
+        if command in ("/lockdown", "/threat", "/intruders", "/sec_check"):
+            try:
+                from plugins import face_lock as fl
+                action_map = {
+                    "/lockdown": "lockdown",
+                    "/threat": "threat_report",
+                    "/intruders": "intruders",
+                    "/sec_check": "security_check",
+                }
+                res = await asyncio.to_thread(fl.run, {"action": action_map[command]})
+                await self._send_text(chat_id, str(res)[:3500])
+            except Exception as e:
+                await self._send_text(chat_id, f"Security command failed: {e}")
+            return True
+        if command == "/away_lock":
+            try:
+                from plugins import face_lock as fl
+                arg = text.strip()[len("/away_lock"):].strip().lower()
+                if arg in ("off", "disarm", "stop"):
+                    res = await asyncio.to_thread(fl.run, {"action": "disarm_away"})
+                elif not arg or arg.isdigit():
+                    secs = int(arg) if arg.isdigit() else 25
+                    res = await asyncio.to_thread(fl.run, {"action": "arm_away", "away_seconds": secs})
+                else:
+                    await self._send_text(chat_id, "Usage: /away_lock [seconds|off]")
+                    return True
+                await self._send_text(chat_id, str(res)[:3500])
+            except Exception as e:
+                await self._send_text(chat_id, f"Away-lock command failed: {e}")
+            return True
+        if command == "/fast":
+            arg = text.strip()[len("/fast"):].strip()
+            if not arg:
+                await self._send_text(chat_id, "Usage: /fast <lock|lockdown|security check|threat report|who is here|ownership status|switch voice to Orus>")
+                return True
+            from core import fast_commands
+            res = await asyncio.to_thread(fast_commands.try_fast_command, arg)
+            await self._send_text(chat_id, str(res) if res is not None else f"No local fast command matched '{arg}'.")
+            return True
         if command == "/screen":
             try:
                 from actions.screen_processor import _capture_screen
@@ -704,12 +769,22 @@ class TelegramRemote:
             try:
                 if sys.platform == "win32":
                     import ctypes
-                    ctypes.windll.user32.LockWorkStation()
-                    await self._send_text(chat_id, "Windows workstation locked.")
+                    accepted = ctypes.windll.user32.LockWorkStation()
+                    await self._send_text(chat_id, "Windows accepted the lock request." if accepted
+                                          else "Windows rejected the lock request.")
                 else:
                     from core import inputlock
-                    inputlock.acquire(reason="Locked remotely via Telegram")
-                    await self._send_text(chat_id, "Assistant input lock engaged.")
+                    if not inputlock.fallback_available():
+                        await self._send_text(chat_id, "Set an unlock PIN on the desktop first.")
+                        return True
+                    inputlock.hold(
+                        "telegram",
+                        title="Locked",
+                        line="Locked remotely via Telegram.",
+                        fallback=True,
+                    )
+                    await self._send_text(chat_id, "Assistant input lock engaged." if inputlock.holds("telegram")
+                                          else "Assistant input lock could not be verified.")
             except Exception as e:
                 await self._send_text(chat_id, f"Lock failed: {e}")
             return True

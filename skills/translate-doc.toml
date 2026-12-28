@@ -1,0 +1,10 @@
+name = "translate-doc"
+version = "1.0.0"
+category = "docs"
+description = "Translate a document into a target language preserving structure."
+inputs = ["file_path", "language"]
+required_tools = ["file_processor"]
+
+[[steps]]
+kind = "note"
+text = "Translate {file_path} into {language} preserving formatting"

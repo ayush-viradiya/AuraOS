@@ -340,7 +340,8 @@ class CustomizeOverlay(QWidget):
         # ── Assistant voice — Gemini prebuilt voices ─────────────────────────
         # Names are language-neutral proper nouns, so the row reads the same in
         # every locale. Selecting one and applying rebuilds the Live session.
-        from memory.config_manager import AVAILABLE_VOICES, DEFAULT_VOICE
+        from memory.config_manager import AVAILABLE_VOICES, DEFAULT_VOICE, VOICE_PROFILES
+        from core.qt.QtWidgets import QGridLayout
         lay.addSpacing(4)
         lay.addWidget(_lbl("ASSISTANT VOICE", 8, color=C.TEXT_DIM,
                             align=Qt.AlignmentFlag.AlignLeft))
@@ -348,17 +349,22 @@ class CustomizeOverlay(QWidget):
         if self._sel_voice not in AVAILABLE_VOICES:
             self._sel_voice = DEFAULT_VOICE
         self._voice_btns: dict[str, QPushButton] = {}
-        voice_row = QHBoxLayout(); voice_row.setSpacing(4)
-        for _v in AVAILABLE_VOICES:
+        voice_grid = QGridLayout()
+        voice_grid.setSpacing(4)
+        cols = 5
+        for idx, _v in enumerate(AVAILABLE_VOICES):
             b = QPushButton(_v)
             b.setCheckable(True)
             b.setFixedHeight(28)
             b.setFont(hud_font(8, QFont.Weight.Bold))
             b.setCursor(Qt.CursorShape.PointingHandCursor)
+            tip = VOICE_PROFILES.get(_v, "")
+            if tip:
+                b.setToolTip(tip)
             b.clicked.connect(lambda _=False, name=_v: self._on_voice_pick(name))
             self._voice_btns[_v] = b
-            voice_row.addWidget(b)
-        lay.addLayout(voice_row)
+            voice_grid.addWidget(b, idx // cols, idx % cols)
+        lay.addLayout(voice_grid)
         self._refresh_voice_btns()
 
         # ── UI colour — colour wheel ─────────────────────────────────────────

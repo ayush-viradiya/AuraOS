@@ -126,13 +126,53 @@ def _night_shift_worker(organize_downloads: bool, player) -> None:
         except Exception:
             health_summary = "Unavailable."
 
+        chief_notes: list[str] = []
+        try:
+            from core import lock_seal
+            st = lock_seal.status_summary()
+            chief_notes.append(
+                f"Lock Seal: {'TAMPER DETECTED!' if st.get('tampered') else 'CLEAN'} | "
+                f"Code Integrity: {'OK' if st.get('code_integrity_ok') else 'MODIFIED'}"
+            )
+        except Exception:
+            pass
+        try:
+            from core import live_location as ll
+            snap = ll._load_cached_snapshot()
+            if snap.get("ok"):
+                w = snap.get("weather") or {}
+                chief_notes.append(
+                    f"Location: {snap.get('short_place')} ({snap.get('source_badge')}) | "
+                    f"Weather: {w.get('temp_c', '--')}°C {w.get('condition', '')} | "
+                    f"AQI: {w.get('aqi', '--')} ({w.get('aqi_label', '--')})"
+                )
+        except Exception:
+            pass
+        try:
+            from core import dream_engine as de
+            dres = de.consolidate()
+            chief_notes.append(f"Dream Engine REM: consolidated {dres.get('insights_added', 0)} insight(s).")
+        except Exception:
+            pass
+        try:
+            from core import autonomous_academy as _acad
+            ast = _acad.status()
+            chief_notes.append(
+                f"Autonomous Academy: {ast['total_lessons']} lessons learned "
+                f"({ast['total_refinements']} refined), {ast['pending_proposals']} proposals awaiting review."
+            )
+        except Exception:
+            pass
+        chief_block = "\n".join(f"- {n}" for n in chief_notes) if chief_notes else "- All subsystems nominal."
+
         prompt = (
             "Write a concise, practical Morning Night-Shift Report in Markdown based on:\n"
             f"1. FILES ORGANIZED IN DOWNLOADS ({moved_count}):\n"
             + ("\n".join(moved_preview) if moved_preview else "- None")
             + f"\n\n2. SYSTEM HEALTH:\n{health_summary}\n\n"
-            f"3. TODAY'S ACTIVITY TIMELINE:\n{rewind_summary[:2500]}\n\n"
-            "Include sections: Summary, Organized Files, System Health, and Suggested Focus for Tomorrow."
+            f"3. SECURITY, LOCATION & SUBCONSCIOUS PULSE:\n{chief_block}\n\n"
+            f"4. TODAY'S ACTIVITY TIMELINE:\n{rewind_summary[:2500]}\n\n"
+            "Include sections: Summary, Organized Files, Security & Weather, System Health, and Suggested Focus for Tomorrow."
         )
         body = gemini.text(prompt, tier=gemini.SMART, timeout_ms=25_000)
         if not body:
@@ -218,11 +258,23 @@ def _daily_routine_worker(kind: str, workspace_mode: str, player) -> None:
         sections: list[str] = [f"# JARVIS {kind.replace('_', ' ').title()} ({datetime.now().strftime('%Y-%m-%d %H:%M')})"]
 
         try:
-            from actions.weather_report import weather_report
-            w = weather_report({"city": ""})
-            sections.append(f"## Weather\n{w}")
+            from core import live_location as ll, location_sense as ls
+            snap = ll.get_snapshot(refresh=False)
+            if snap.get("ok"):
+                sections.append(f"## Live Location & Weather\n{ll.format_detail_report(snap)}")
+            g = ls.assess_guard(snap)
+            if g.get("ok"):
+                sections.append(
+                    f"## Security & Zone Guard\nRisk: {g['risk_level']} | "
+                    f"Pending Geo-Reminders: {g['pending_reminders']}"
+                )
         except Exception:
-            pass
+            try:
+                from actions.weather_report import weather_report
+                w = weather_report({"city": ""})
+                sections.append(f"## Weather\n{w}")
+            except Exception:
+                pass
 
         try:
             from actions.web_search import _ddg_news, _format_news

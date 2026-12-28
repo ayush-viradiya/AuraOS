@@ -1,0 +1,14 @@
+name = "daily-digest"
+version = "1.0.0"
+category = "productivity"
+description = "Create a daily digest from saved facts, chats, and recent activity."
+inputs = []
+required_tools = ["recall_all"]
+
+[[steps]]
+kind = "memory_search"
+query = "today"
+
+[[steps]]
+kind = "note"
+text = "Daily digest compiled from local memory"

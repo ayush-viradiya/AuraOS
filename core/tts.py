@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import os
 import queue as _queue
+import re
 import threading
 from typing import Callable, Optional
 
@@ -49,14 +50,47 @@ def _to_numpy(samples) -> np.ndarray:
     return np.asarray(samples, dtype=np.float32)
 
 
+from core import voice_realism as vr
+
+
+def _soft_normalize(arr: np.ndarray, sample_rate: int = 24_000, target_peak: float = 0.87) -> np.ndarray:
+    """Broadcast-grade human vocal mastering (delegates to core.voice_realism)."""
+    return vr.master_voice_audio(arr, sample_rate=sample_rate, target_peak=target_peak)
+
+
+def _humanize_text(text: str) -> str:
+    """Clean written/markdown/technical text into smooth, ear-friendly spoken phrasing."""
+    return vr.humanize_for_speech(text)
+
+
+def _saved_tone_mode() -> str:
+    try:
+        from memory.config_manager import load_api_keys
+        return str(load_api_keys().get("voice_tone_mode") or "auto").lower()
+    except Exception:
+        return "auto"
+
+
+def _detect_prosody(text: str) -> tuple[str, str, float]:
+    """Infer vocal mood from text + saved voice_tone_mode + time-of-day.
+    Returns (edge_rate, edge_pitch, eleven_style).
+    """
+    info = vr.analyze_vocal_emotion(text, tone_mode=_saved_tone_mode())
+    return info["edge_rate"], info["edge_pitch"], float(info["eleven_style"])
+
+
+def _has_devanagari(text: str) -> bool:
+    return any("\u0900" <= ch <= "\u097F" for ch in text)
+
+
 def _compress_silence(
     arr: np.ndarray,
     sample_rate: int    = 24_000,
-    max_silence_ms: int = 500,    # cap punctuation pauses — keeps natural rhythm
+    max_silence_ms: int = 360,    # crisp natural breath pauses — never sluggish
     threshold: float    = 0.003,  # RMS below this = silence; lower = less clipping
 ) -> np.ndarray:
     """
-    Shorten Kokoro's very long punctuation pauses (1-2 s → ≤500 ms).
+    Shorten Kokoro's very long punctuation pauses (1-2 s → ≤360 ms).
     Conservative settings preserve natural prosody; only trims extreme pauses.
     """
     max_samp  = int(max_silence_ms * sample_rate / 1000)
@@ -86,7 +120,7 @@ def _play_np(samples, sample_rate: int) -> None:
 
 
 def _play_audio_bytes(audio_bytes: bytes) -> None:
-    """Decode MP3/WAV/OGG bytes and play via sounddevice (uses miniaudio)."""
+    """Decode MP3/WAV/OGG bytes, apply broadcast human vocal mastering, and play."""
     import miniaudio
     decoded = miniaudio.decode(
         audio_bytes,
@@ -94,6 +128,7 @@ def _play_audio_bytes(audio_bytes: bytes) -> None:
         nchannels=1,
     )
     samples = np.array(decoded.samples, dtype=np.float32)
+    samples = vr.master_voice_audio(samples, sample_rate=decoded.sample_rate)
     sd.play(samples, decoded.sample_rate)
     sd.wait()
 
@@ -103,15 +138,18 @@ def _play_audio_bytes(audio_bytes: bytes) -> None:
 # ---------------------------------------------------------------------------
 
 class EdgeTTSEngine:
-    """Microsoft EdgeTTS – free, requires internet."""
+    """Microsoft EdgeTTS – expressive multilingual neural voices (free, internet)."""
 
-    def __init__(self, voice: str = "en-US-GuyNeural"):
+    def __init__(self, voice: str = "en-US-AndrewMultilingualNeural"):
         self.voice = voice
 
     def speak(self, text: str) -> None:
+        clean = _humanize_text(text)
+        if not clean:
+            return
         loop = asyncio.new_event_loop()
         try:
-            audio_bytes = loop.run_until_complete(self._synth(text))
+            audio_bytes = loop.run_until_complete(self._synth(clean))
         finally:
             loop.close()
         if audio_bytes:
@@ -119,7 +157,15 @@ class EdgeTTSEngine:
 
     async def _synth(self, text: str) -> bytes:
         import edge_tts
-        comm = edge_tts.Communicate(text, self.voice)
+        info = vr.analyze_vocal_emotion(text, tone_mode=_saved_tone_mode())
+        use_voice = "hi-IN-MadhurNeural" if _has_devanagari(text) and "hi-IN" not in self.voice else self.voice
+        comm = edge_tts.Communicate(
+            text,
+            use_voice,
+            rate=info["edge_rate"],
+            pitch=info["edge_pitch"],
+            volume=info["edge_volume"],
+        )
         buf  = bytearray()
         async for chunk in comm.stream():
             if chunk["type"] == "audio":
@@ -323,10 +369,16 @@ class KokoroTTSEngine:
 
         def _synth():
             try:
-                for _, _, audio in self._pipeline(text, voice=self.voice, speed=self.speed):
+                clean = _humanize_text(text)
+                if not clean:
+                    return
+                info = vr.analyze_vocal_emotion(clean, tone_mode=_saved_tone_mode())
+                dyn_speed = max(0.85, min(1.18, self.speed * float(info["kokoro_speed"])))
+                for _, _, audio in self._pipeline(clean, voice=self.voice, speed=dyn_speed):
                     if audio is not None:
                         arr = _to_numpy(audio)
-                        arr = _compress_silence(arr)
+                        arr = _compress_silence(arr, max_silence_ms=int(info["pause_ms"]))
+                        arr = _soft_normalize(arr, sample_rate=24_000)
                         if arr.size > 0:
                             audio_q.put(arr)          # blocks if player is slow (backpressure)
             except Exception as exc:
@@ -359,14 +411,23 @@ class ElevenLabsTTSEngine:
 
     def speak(self, text: str) -> None:
         import requests
+        clean = _humanize_text(text)
+        if not clean:
+            return
+        info = vr.analyze_vocal_emotion(clean, tone_mode=_saved_tone_mode())
         headers = {
             "xi-api-key":   self.api_key,
             "Content-Type": "application/json",
         }
         payload = {
-            "text":     text,
+            "text":     clean,
             "model_id": "eleven_multilingual_v2",
-            "voice_settings": {"stability": 0.5, "similarity_boost": 0.75},
+            "voice_settings": {
+                "stability": info["eleven_stability"],
+                "similarity_boost": info["eleven_similarity"],
+                "style": info["eleven_style"],
+                "use_speaker_boost": True,
+            },
         }
         resp = requests.post(
             f"https://api.elevenlabs.io/v1/text-to-speech/{self.voice_id}",
@@ -437,6 +498,6 @@ def create_tts_player(config: dict) -> TTSPlayer:
         voice_id = config.get("tts_voice", "pNInz6obpgDQGcFmaJgB")
         engine   = ElevenLabsTTSEngine(api_key=api_key, voice_id=voice_id)
     else:   # edgetts (default)
-        voice  = config.get("tts_voice", "en-US-GuyNeural")
+        voice  = config.get("tts_voice", "en-US-AndrewMultilingualNeural")
         engine = EdgeTTSEngine(voice=voice)
     return TTSPlayer(engine)

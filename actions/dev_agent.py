@@ -41,20 +41,77 @@ def _coding_provider() -> str:
         return ""
 
 
+_WEB_LANGS = {"html", "htm", "css", "js", "javascript", "ts", "typescript", "web", "frontend", "threejs", "three.js", "webgl"}
+_WEB_INTENT_RE = re.compile(
+    r"(?i)\b(website|web\s*site|webpage|web\s*page|landing\s*page|portfolio|"
+    r"storefront|html|css|three\.?js|webgl|3d\s+animated|frontend|web\s*app|browser\s+preview)\b"
+)
+_PY_BACKEND_RE = re.compile(r"(?i)\b(flask|django|fastapi|streamlit|gradio|tkinter|pyqt|pygame)\b")
+_BAD_PIP_NAMES = frozenset({
+    "core", "utils", "app", "config", "models", "helpers", "main", "src",
+    "tests", "test", "common", "lib", "services", "routes", "data", "assets",
+    "plugins", "actions", "memory", "gui", "ui", "backend", "frontend",
+})
+_PLACEHOLDER_PROJ_NAMES = frozenset({
+    "snake_case_name", "project_name", "my_project", "new_project", "jarvis_project",
+    "example_project", "app_name",
+})
+_STATUS_WORDS = frozenset({
+    "status", "check status", "progress", "update", "report", "state",
+    "what is it doing", "kya hua", "kitna hua",
+})
+
+
+def is_running() -> bool:
+    """Thread-safe check so Follow-Through won't nudge mid-build."""
+    return bool(_job_lock.locked())
+
+
+def _is_web_project(description: str, language: str = "") -> bool:
+    lang = str(language or "").strip().lower()
+    if lang in _WEB_LANGS:
+        return True
+    desc = str(description or "")
+    if _PY_BACKEND_RE.search(desc):
+        return False
+    if lang in ("python", "py") and not _WEB_INTENT_RE.search(desc):
+        return False
+    return bool(_WEB_INTENT_RE.search(desc))
+
+
+def _slug_from_description(description: str) -> str:
+    words = re.findall(r"[A-Za-z0-9]+", str(description or ""))
+    stop = {"a", "an", "the", "create", "build", "make", "in", "for", "with", "using", "new", "folder", "project", "and", "or", "to", "of"}
+    picked = [w for w in words if w.lower() not in stop][:4]
+    slug = "_".join(picked) if picked else "web_project"
+    return re.sub(r"[^\w\-]", "_", slug)[:48]
+
+
+def _resolve_project_name(project_name: str, planned_name: str, description: str) -> str:
+    for cand in (project_name, planned_name):
+        c = re.sub(r"[^\w\-]", "_", str(cand or "").strip()).strip("_")
+        if c and c.lower() not in _PLACEHOLDER_PROJ_NAMES:
+            return c[:48]
+    return _slug_from_description(description)
+
+
 def _get_model(model_name: str = gemini.SMART):
     """Planning and writing whole files — the reasoning tier, and a long
     deadline because the answer is a source file rather than a sentence.
 
-    A coding model chosen in the panel is tried first, with the Gemini ladder
-    behind it. Its deadline is longer still: a reasoning model thinks before
-    it writes, and a whole file from one routinely takes past a minute."""
+    A coding model chosen in the panel is tried first (with a multi-brain
+    cloud fallback behind it via Gemini/NVIDIA/OpenRouter/Groq whenever the
+    pinned provider fails or returns empty)."""
     provider = _coding_provider()
 
     class _W:
         def generate_content(self, contents):
-            resp = gemini.call(contents, tier=model_name,
-                               timeout_ms=180000 if provider else 60000,
-                               provider=provider)
+            if provider:
+                resp = gemini.call(contents, tier=model_name, timeout_ms=120000, provider=provider)
+                if resp is not None and getattr(resp, "text", ""):
+                    return resp
+            # Auto-cascade across Gemini -> NVIDIA NIM -> OpenRouter -> Groq
+            resp = gemini.call(contents, tier=model_name, timeout_ms=90000, provider="")
             if resp is None:
                 raise RuntimeError("every model on the ladder failed")
             return resp
@@ -108,6 +165,8 @@ def _classify_error(output: str) -> str:
         "traceback", "exception", "error:", "nameerror", "typeerror",
         "attributeerror", "valueerror", "keyerror", "indexerror",
         "zerodivisionerror", "filenotfounderror", "permissionerror",
+        "js syntax error", "referenced local asset missing",
+        "dead placeholder url", "missing html entry file", "incomplete or missing <html>",
     )):
         return "runtime_error"
 
@@ -133,30 +192,74 @@ class RateLimitError(Exception):
 
 def _plan_project(description: str, language: str) -> dict:
     model = _get_model(MODEL_PLANNER)
+    is_web = _is_web_project(description, language)
 
-    prompt = f"""You are a senior software architect. Create a minimal, complete file plan for this project.
+    if is_web:
+        slug_hint = _slug_from_description(description)
+        prompt = f"""You are a senior frontend & 3D creative web architect. Create a clean, minimal, working static website plan.
+
+Language: HTML / CSS / JavaScript (browser-ready, NO Python backend, NO pip packages, NO example.com images)
+Description: {description}
+
+Return ONLY valid JSON — no markdown, no explanation:
+{{
+  "project_name": "{slug_hint}",
+  "entry_point": "index.html",
+  "files": [
+    {{
+      "path": "styles.css",
+      "description": "Responsive modern dark-luxury styling, typography, layout, animations",
+      "imports": []
+    }},
+    {{
+      "path": "app.js",
+      "description": "Interactive 3D scene (Three.js CDN or pure HTML5 Canvas/CSS 3D fallback), lighting, animation loop, controls",
+      "imports": []
+    }},
+    {{
+      "path": "index.html",
+      "description": "Main webpage linking styles.css and app.js with hero, 3D showcase canvas, features, product cards, footer",
+      "imports": []
+    }}
+  ],
+  "run_command": "",
+  "dependencies": []
+}}
+
+Critical rules:
+1. Entry point MUST be "index.html".
+2. NEVER create main.py, utils/helpers.py, or Python scripts for a website!
+3. NEVER put npm/pip packages in "dependencies" — keep "dependencies": [].
+4. Keep "run_command": "".
+5. All visuals must work cleanly offline/in-browser (use Three.js procedural geometry, Canvas 2D/WebGL, CSS 3D, or inline SVG — NO fake https://example.com/*.jpg URLs!).
+6. Use relative paths only (e.g. "styles.css", "app.js", "index.html").
+
+JSON:"""
+    else:
+        slug_hint = _slug_from_description(description)
+        prompt = f"""You are a senior software architect. Create a minimal, complete file plan for this project.
 
 Language: {language}
 Description: {description}
 
 Return ONLY valid JSON — no markdown, no explanation:
 {{
-  "project_name": "snake_case_name",
+  "project_name": "{slug_hint}",
   "entry_point": "main.py",
   "files": [
-    {{
-      "path": "main.py",
-      "description": "Entry point — what it does and which modules it imports",
-      "imports": ["utils.helpers", "core.engine"]
-    }},
     {{
       "path": "utils/helpers.py",
       "description": "Helper utilities — what functions it exposes",
       "imports": []
+    }},
+    {{
+      "path": "main.py",
+      "description": "Entry point — what it does and which modules it imports",
+      "imports": ["utils.helpers"]
     }}
   ],
   "run_command": "python main.py",
-  "dependencies": ["requests"]
+  "dependencies": []
 }}
 
 Critical rules:
@@ -166,13 +269,32 @@ Critical rules:
 4. Entry point must be in the files list.
 5. Use relative paths only (e.g. "utils/helpers.py", not absolute paths).
 6. Standard library modules (os, sys, json, etc.) do NOT go in "dependencies".
+7. Do NOT use dead placeholder URLs like https://example.com/image.jpg.
 
 JSON:"""
 
     try:
         response = model.generate_content(prompt)
         raw = _strip_fences(response.text)
-        return json.loads(raw)
+        plan = json.loads(raw)
+        # Hard guard: if it's a web project and a weak model still returned main.py, coerce cleanly!
+        if is_web:
+            paths = [str(f.get("path", "")).lower() for f in (plan.get("files") or [])]
+            if not any(p.endswith(".html") for p in paths):
+                plan = {
+                    "project_name": _slug_from_description(description),
+                    "entry_point": "index.html",
+                    "files": [
+                        {"path": "styles.css", "description": "Complete responsive dark luxury CSS with 3D transforms and animations", "imports": []},
+                        {"path": "app.js", "description": "Interactive 3D animated scene using Three.js (with clean Canvas/CSS 3D fallback if offline) and UI controls", "imports": []},
+                        {"path": "index.html", "description": "Complete semantic HTML5 page linking styles.css and app.js", "imports": []},
+                    ],
+                    "run_command": "",
+                    "dependencies": [],
+                }
+            plan["dependencies"] = []
+            plan["run_command"] = ""
+        return plan
     except json.JSONDecodeError as e:
         raise ValueError(f"Planner returned invalid JSON: {e}\nRaw: {response.text[:300]}")
     except Exception as e:
@@ -207,7 +329,18 @@ def _write_file(
             dependency_context += f"\n\n--- {dep_path} (you must import from this) ---\n{code_snippet}"
 
     lang_rules = ""
-    if language.lower() == "python":
+    if file_path.lower().endswith((".html", ".htm")):
+        lang_rules = """
+HTML rules:
+- Write complete valid HTML5 with <!DOCTYPE html>, meta viewport, <link rel="stylesheet" href="styles.css"> (match actual CSS filenames in project), and <script src="app.js"></script> (match actual JS filenames).
+- NEVER use dead placeholder URLs like https://example.com/*.jpg. Use CSS gradients, inline SVGs, Canvas, or procedural Three.js 3D shapes!
+- Make the UI look genuinely premium, modern, dark-luxury, animated, and responsive."""
+    elif file_path.lower().endswith(".css"):
+        lang_rules = """
+CSS rules:
+- Modern responsive CSS with CSS variables, smooth transitions, hover effects, keyframe animations, glassmorphism cards, and clean dark luxury styling.
+- Do NOT link to fake external image URLs."""
+    elif language.lower() == "python" and not _is_web_project(project_description, language):
         lang_rules = """
 Python-specific rules:
 - Use type hints for all function signatures.
@@ -216,12 +349,13 @@ Python-specific rules:
 - For relative imports within the project, use: from utils.helpers import foo  (match the project structure exactly).
 - Do NOT use implicit relative imports (from . import ...) unless it's a proper package with __init__.py.
 - If this is a package subdirectory, create __init__.py files where needed."""
-    elif language.lower() in ("javascript", "typescript", "js", "ts"):
+    elif language.lower() in ("javascript", "typescript", "js", "ts") or file_path.lower().endswith((".js", ".mjs")):
         lang_rules = """
-JS/TS-specific rules:
-- Use ES modules (import/export), not CommonJS (require).
-- Add JSDoc comments for all exported functions.
-- Handle promise rejections with try/catch in async functions."""
+JS/3D Web rules:
+- Browser-ready vanilla JavaScript (work directly from file:// or localhost WITHOUT requiring npm build steps!).
+- If using 3D effects, build a sleek procedural 3D shoe/sneaker model using Three.js geometry (or clean interactive Canvas 3D fallback if Three.js CDN is unavailable offline) with orbit/mouse drag rotation, glowing studio lights, floating animation, color switcher, and smooth scroll choreography.
+- NEVER use `https://example.com/*` URLs or broken external textures.
+- Handle missing CDN libraries gracefully so the page NEVER throws an uncaught error or renders blank."""
 
     prompt = f"""You are a senior {language} developer writing production-quality code for a real project.
 
@@ -299,26 +433,91 @@ def _install_dependencies(dependencies: list[str], project_dir: Path) -> str:
     except Exception as e:
         return f"Install error (non-fatal): {e}"
 
-def _open_vscode(project_dir: Path) -> bool:
+def _open_vscode(project_dir: Path, new_window: bool = False) -> bool:
     vscode_candidates = [
         "code",
         rf"C:\Users\{Path.home().name}\AppData\Local\Programs\Microsoft VS Code\bin\code.cmd",
         r"C:\Program Files\Microsoft VS Code\bin\code.cmd",
     ]
+    args = ["-n", str(project_dir)] if new_window else [str(project_dir)]
     for cmd in vscode_candidates:
         try:
             subprocess.Popen(
-                [cmd, str(project_dir)],
+                [cmd] + args,
                 shell=True,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL
             )
-            time.sleep(1.5)
-            print(f"[DevAgent] 💻 VSCode opened: {project_dir}")
+            time.sleep(1.2)
+            print(f"[DevAgent] 💻 VSCode opened{' (new window)' if new_window else ''}: {project_dir}")
             return True
         except Exception:
             continue
     return False
+
+
+def _open_in_chrome(html_path: Path) -> bool:
+    """Open a local HTML file directly in Chrome (instant, zero Playwright lock issues)."""
+    url = html_path.resolve().as_uri()
+    chrome_candidates = [
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        "chrome",
+    ]
+    for exe in chrome_candidates:
+        try:
+            if exe != "chrome" and not Path(exe).exists():
+                continue
+            subprocess.Popen([exe, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            print(f"[DevAgent] 🌐 Opened preview in Chrome: {url}")
+            return True
+        except Exception:
+            continue
+    try:
+        import webbrowser
+        webbrowser.open(url)
+        print(f"[DevAgent] 🌐 Opened preview in default browser: {url}")
+        return True
+    except Exception:
+        return False
+
+
+def _validate_web_project(project_dir: Path, entry_point: str) -> str:
+    """Static + optional Node syntax check for HTML/CSS/JS websites (no Python runner!)."""
+    entry = project_dir / entry_point
+    if not entry.exists():
+        htmls = sorted(project_dir.glob("*.html"))
+        if not htmls:
+            return f"STDERR:\nMissing HTML entry file: {entry_point}"
+        entry = htmls[0]
+    html = entry.read_text(encoding="utf-8", errors="replace")
+    errors: list[str] = []
+    if len(html.strip()) < 80 or "<html" not in html.lower():
+        errors.append(f"ERROR: {entry.name} looks incomplete or missing <html> tag.")
+    if "example.com/" in html.lower():
+        errors.append("ERROR: Found dead placeholder URL (example.com/...) in HTML — replace with inline SVG/CSS/procedural 3D.")
+    # Verify local relative <script src> and <link href> exist
+    for ref in re.findall(r'(?:src|href)=["\']([^"\':?#]+)["\']', html, flags=re.I):
+        if ref.startswith(("/", "./", "../")) or re.search(r"\.(?:js|mjs|css)$", ref, re.I):
+            rel = ref.lstrip("./")
+            if rel and not (project_dir / rel).exists():
+                errors.append(f"ERROR: Referenced local asset missing: {ref}")
+    # Check JS files for dead example.com URLs and run `node --check` if node is installed
+    node_bin = shutil.which("node")
+    for js_file in sorted(project_dir.rglob("*.js")):
+        js_text = js_file.read_text(encoding="utf-8", errors="replace")
+        if "example.com/" in js_text.lower():
+            errors.append(f"ERROR: Dead placeholder URL (example.com/...) in {js_file.name}.")
+        if node_bin:
+            chk = subprocess.run(
+                [node_bin, "--check", str(js_file)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15
+            )
+            if chk.returncode != 0:
+                errors.append(f"ERROR: JS syntax error in {js_file.name}:\n{(chk.stderr or chk.stdout)[:600]}")
+    if errors:
+        return "STDERR:\n" + "\n".join(errors)
+    return f"Web project validated OK: {entry.name} ({len(html)} chars)."
 
 def _run_project(run_command: str, project_dir: Path, timeout: int = 30) -> str:
     print(f"[DevAgent] 🚀 Running: {run_command}")
@@ -362,7 +561,10 @@ def _try_auto_install(error_output: str, project_dir: Path) -> bool:
     if not match:
         return False
 
-    pkg = match.group(1).replace("_", "-").split(".")[0]
+    pkg = match.group(1).replace("_", "-").split(".")[0].strip()
+    if not pkg or pkg.lower() in _BAD_PIP_NAMES:
+        print(f"[DevAgent] ⏭️ Skipping non-PyPI/local module auto-install: {pkg}")
+        return False
     print(f"[DevAgent] 🔧 Auto-installing missing package: {pkg}")
     try:
         result = subprocess.run(
@@ -476,39 +678,58 @@ def _build_project(
     def log(msg: str):
         _log(player, msg)
 
+    from core import cloud_coder
+
+    is_web = _is_web_project(description, language)
+    effective_lang = "html" if is_web else language
     provider = _coding_provider()
-    log(f"Coding with {provider.partition('@')[2] or provider}, Gemini as backup."
-        if provider else "Coding with the background-request models.")
+    log(
+        f"Cloud Architect pipeline starting ({'pinned: ' + (provider.partition('@')[2] or provider) + ' + cloud cascade' if provider else 'Gemini -> NVIDIA NIM -> OpenRouter -> Groq'})..."
+    )
     _update("planning")
-    log("Planning project structure...")
+    log(f"Stage 1/3: Cloud AI designing blueprint & workflow for {'web/3D' if is_web else effective_lang} project...")
+    architect_brain = "cloud"
     try:
-        plan = _plan_project(description, language)
+        architect_brain, plan = cloud_coder.design_workflow(
+            description,
+            language=effective_lang,
+            is_web=is_web,
+        )
+        log(f"Blueprint ready via {architect_brain} (brand: {plan.get('brand_name') or plan.get('project_name')})")
+        for idx, step_txt in enumerate((plan.get("workflow_steps") or [])[:5], 1):
+            log(f"  Workflow {idx}: {str(step_txt)[:110]}")
     except RateLimitError:
         msg = "Rate limit reached, sir. Please try again in a moment."
         if speak: speak(msg)
         return msg
-    except ValueError as e:
-        msg = f"Planning failed: {e}"
-        if speak: speak(msg)
-        return msg
+    except Exception as e:
+        log(f"Cloud architect fallback ({type(e).__name__}), using standard planner...")
+        try:
+            plan = _plan_project(description, effective_lang)
+        except Exception as e2:
+            msg = f"Planning failed: {e2}"
+            if speak: speak(msg)
+            return msg
 
-    proj_name    = project_name or plan.get("project_name", "jarvis_project")
-    proj_name    = re.sub(r"[^\w\-]", "_", proj_name)
+    proj_name    = _resolve_project_name(project_name, plan.get("project_name", ""), description)
     project_dir  = PROJECTS_DIR / proj_name
     project_dir.mkdir(parents=True, exist_ok=True)
 
     files        = plan.get("files", [])
-    entry_point  = plan.get("entry_point", "main.py")
-    run_command  = plan.get("run_command", f"python {entry_point}")
-    dependencies = plan.get("dependencies", [])
+    entry_point  = plan.get("entry_point", "index.html" if is_web else "main.py")
+    run_command  = "" if is_web else plan.get("run_command", f"python {entry_point}")
+    dependencies = [] if is_web else plan.get("dependencies", [])
 
-    log(f"Project: {proj_name} | Files: {len(files)} | Entry: {entry_point}")
+    log(f"Project: {proj_name} | Files: {len(files)} | Entry: {entry_point} | Architect: {architect_brain}")
     with _state_lock:
         if _JOB:
             _JOB["folder"] = proj_name
             _JOB["path"] = str(project_dir)
-            _JOB["summary"] = (f"New {language} project '{proj_name}': "
-                               f"{len(files)} files, run with `{run_command}`.")
+            _JOB["model"] = architect_brain
+            _JOB["summary"] = (
+                f"New {'web' if is_web else effective_lang} project '{proj_name}' "
+                f"(designed by {architect_brain}): {len(files)} files, entry `{entry_point}`."
+            )
             _JOB["files"] = {f.get("path", ""): {"action": "create", "state": "waiting",
                                                  "what": str(f.get("description", ""))}
                              for f in files if f.get("path")}
@@ -527,25 +748,29 @@ def _build_project(
             continue
 
         _update(file=file_path, file_state="writing")
-        log(f"Writing {file_path}...")
+        log(f"Stage 2/3: Cloud AI writing {file_path}...")
         for attempt in range(2):
             try:
-                code = _write_file(
-                    file_info=file_info,
-                    project_description=description,
-                    all_files=files,
-                    language=language,
-                    project_dir=project_dir,
+                coder_brain, code = cloud_coder.generate_file(
+                    file_info,
+                    description=description,
+                    blueprint=plan,
                     already_written=file_codes,
+                    language=effective_lang,
+                    is_web=is_web,
                 )
+                full_path = project_dir / file_path
+                full_path.parent.mkdir(parents=True, exist_ok=True)
+                full_path.write_text(code, encoding="utf-8")
+                log(f"Wrote {file_path} ({len(code)} chars via {coder_brain})")
                 file_codes[file_path] = code
                 _update(file=file_path, file_state="done")
-                time.sleep(0.4)
+                time.sleep(0.25)
                 break
             except RateLimitError:
                 if attempt == 0:
-                    log("Rate limit — waiting 20s...")
-                    time.sleep(20)
+                    log("Rate limit — waiting 15s...")
+                    time.sleep(15)
                 else:
                     _update(file=file_path, file_state="failed")
                     log(f"Rate limit retry failed for {file_path}, skipping.")
@@ -565,22 +790,44 @@ def _build_project(
         install_result = _install_dependencies(dependencies, project_dir)
         log(install_result)
 
-    _open_vscode(project_dir)
+    _open_vscode(project_dir, new_window=True)
 
     last_output   = ""
     auto_installs = 0  
 
     _update("testing")
     for attempt in range(1, MAX_FIX_ATTEMPTS + 1):
-        log(f"Running project (attempt {attempt}/{MAX_FIX_ATTEMPTS})...")
-        last_output = _run_project(run_command, project_dir, timeout)
+        if is_web:
+            log(f"Validating website (attempt {attempt}/{MAX_FIX_ATTEMPTS})...")
+            last_output = _validate_web_project(project_dir, entry_point)
+        else:
+            log(f"Running project (attempt {attempt}/{MAX_FIX_ATTEMPTS})...")
+            last_output = _run_project(run_command, project_dir, timeout)
         log(f"Output preview: {last_output[:150]}")
 
         if not _has_error(last_output, run_command):
+            if is_web:
+                entry_path = project_dir / entry_point
+                if not entry_path.exists():
+                    htmls = sorted(project_dir.glob("*.html"))
+                    if htmls:
+                        entry_path = htmls[0]
+                if entry_path.exists():
+                    _open_in_chrome(entry_path)
+            try:
+                from core import smart_memory as _sm
+                _sm.remember(
+                    f"Latest project built by dev_agent: {proj_name} ({'web' if is_web else effective_lang}) at {project_dir} — entry {entry_point}",
+                    tier="permanent",
+                    category="relationship_or_project",
+                )
+            except Exception:
+                pass
             msg = (
-                f"Project '{proj_name}' is working, sir. "
-                f"Built in {attempt} attempt{'s' if attempt > 1 else ''}. "
-                f"Saved to: {project_dir}"
+                f"Project '{proj_name}' is working, sir"
+                + (" and opened in a new VS Code window + Chrome preview. " if is_web else ". ")
+                + f"Built in {attempt} attempt{'s' if attempt > 1 else ''}. "
+                + f"Saved to: {project_dir}"
             )
             if speak: speak(msg)
             return f"{msg}\n\nOutput:\n{last_output}"
@@ -1604,7 +1851,7 @@ def dev_agent(
     description  = p.get("description", "").strip()
     mode         = str(p.get("mode") or "").strip().lower()
     folder       = str(p.get("folder") or "").strip()
-    if mode == "status":
+    if mode == "status" or (not folder and description.lower() in _STATUS_WORDS):
         return _status_report()
     if mode == "improve" or (folder and mode != "build"):
         if not description:

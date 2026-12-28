@@ -225,7 +225,46 @@ def _send_whatsapp(receiver: str, message: str) -> str:
     return outcome.failed("send_message", failure,
                           platform="WhatsApp", to=receiver)
 
+def _send_telegram_bot(receiver: str, message: str) -> str:
+    """Send directly through Aura's running Telegram Bot (no Telegram Desktop needed)."""
+    try:
+        import asyncio
+        from core import telegram
+
+        mgr = telegram.manager()
+        if mgr is None:
+            return outcome.failed("send_message", "Telegram bot manager is not running", platform="Telegram bot", to=receiver)
+
+        chat_id = mgr.resolve_tool_chat(receiver)
+        loop = getattr(mgr, "_loop", None)
+        if loop and loop.is_running():
+            if not (message or "").strip():
+                return outcome.failed("send_message", "refused to send empty Telegram message", platform="Telegram bot", to=str(chat_id))
+            fut = asyncio.run_coroutine_threadsafe(mgr.send_text(chat_id, message), loop)
+            delivered = bool(fut.result(timeout=12.0))
+            if delivered:
+                return outcome.done("send_message", platform="Telegram bot", to=str(chat_id), verified=True)
+            return outcome.failed("send_message", "Telegram API did not confirm delivery", platform="Telegram bot", to=str(chat_id))
+        return outcome.failed("send_message", "Telegram event loop is not running", platform="Telegram bot", to=str(chat_id))
+    except TimeoutError:
+        return outcome.unverified("send_message", "Telegram delivery is still pending. Check before retrying.")
+    except Exception as exc:
+        return outcome.failed("send_message", f"Telegram bot send failed: {exc}", platform="Telegram bot", to=receiver)
+
+
+def _is_telegram_bot_target(platform_str: str, receiver: str) -> bool:
+    p = (platform_str or "").lower().strip()
+    r = (receiver or "").lower().strip()
+    if "telegram" not in p and p != "tg":
+        return False
+    if r.lstrip("-").isdigit():
+        return True
+    return any(tok in r for tok in ("bot", "authorized", "self", "myself")) or r in ("me", "jarvis", "aura", "")
+
+
 def _send_telegram(receiver: str, message: str) -> str:
+    if _is_telegram_bot_target("telegram", receiver):
+        return _send_telegram_bot(receiver, message)
     return _desktop_send("Telegram", receiver, message)
 
 def _send_signal(receiver: str, message: str) -> str:
@@ -343,6 +382,12 @@ def send_message(
     print(f"[SendMessage] 📨 {platform} → {receiver}: {preview}")
     if player:
         player.write_log(f"[msg] {platform} → {receiver}")   # the message itself IS the news
+
+    if _is_telegram_bot_target(platform, receiver):
+        res = _send_telegram_bot(receiver, message_text)
+        if player:
+            player.write_log(f"[msg] Telegram bot → {receiver}: {'sent' if res.startswith('status=done') else 'failed'}")
+        return res
 
     threading.Thread(
         target=_send_and_report,

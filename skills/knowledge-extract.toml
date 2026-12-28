@@ -1,0 +1,10 @@
+name = "knowledge-extract"
+version = "1.0.0"
+category = "knowledge"
+description = "Extract structured knowledge from a document into memory."
+inputs = ["file_path"]
+required_tools = ["file_processor", "knowledge_vault"]
+
+[[steps]]
+kind = "note"
+text = "Extract key facts and entities from {file_path}"

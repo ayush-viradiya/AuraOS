@@ -1,0 +1,10 @@
+name = "email-draft"
+version = "1.0.0"
+category = "comms"
+description = "Draft a professional email reply from context and intent."
+inputs = ["recipient", "intent"]
+required_tools = ["gmail"]
+
+[[steps]]
+kind = "note"
+text = "Draft email to {recipient} with intent: {intent}"

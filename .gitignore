@@ -9,6 +9,8 @@ config/api_keys.json
 config/mcp_servers.json
 config/certs/
 config/whatsapp_web/
+*.pem
+*.crx
 **/token*.json
 **/client_secret*.json
 *credentials*.json
@@ -25,6 +27,10 @@ memory/*.txt
 memory/chat_history.jsonl
 memory/image_studio/
 memory/tasks/
+memory/missions/
+memory/skill_proposals/
+memory/eval_runs/
+memory/recipes/
 reports/
 cloud_state/
 uploads/

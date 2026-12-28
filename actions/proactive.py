@@ -30,6 +30,7 @@ class ProactiveEngine:
         self.min_silence_secs = min_silence_secs
         self.check_cooldown   = check_cooldown
         self._last_triggered  = 0.0
+        self._suggested_workflows = set()
         self._rotation        = 0          # cycles through context focus areas
 
     # ── Trigger gate ───────────────────────────────────────────────────────────
@@ -92,6 +93,17 @@ class ProactiveEngine:
                 "Focus on something genuinely interesting or useful — "
                 "a fact, a suggestion, or a question based on what you know about this person."
             )
+
+        # Suggestions use an existing check-in slot, never a new notification.
+        if not focuses and focus_index == 2:
+            try:
+                from core.adaptive import checkin_hint
+                hint = checkin_hint()
+                if hint and hint not in self._suggested_workflows:
+                    self._suggested_workflows.add(hint)
+                    focus = hint
+            except Exception as exc:
+                print(f"[Proactive] Workflow suggestions unavailable: {exc}")
 
         # Optional: monitored topics context
         monitor_ctx = ""

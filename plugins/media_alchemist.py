@@ -58,7 +58,7 @@ PLUGIN = {
 
 
 def _merge_pdfs(paths: list[Path], out_path: Path) -> Path:
-    from PyPDF2 import PdfReader, PdfWriter
+    from pypdf import PdfReader, PdfWriter
 
     writer = PdfWriter()
     for p in paths:

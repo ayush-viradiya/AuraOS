@@ -4,6 +4,8 @@ from modules.image_studio import get_manager
 
 PLUGIN = {
     "name": "image_studio",
+    "tier": "extra",
+    "brief": "Generate, edit, vary, describe, save, or send images in Image Studio.",
     "description": (
         "Use this tool only when the user explicitly asks to generate, edit, refine, "
         "vary, reference, describe, send to Telegram, save, cancel, or view generated images. "

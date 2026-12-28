@@ -64,9 +64,32 @@ def news_query(topic: str, country: str = "", language: str = "") -> str:
 
 
 def country() -> str:
-    """Where the user lives (ISO code), or "" when the system does not say."""
+    """Where the user lives (ISO code or live country), preferring live_location."""
+    try:
+        from core import live_location as _ll
+        snap = _ll._load_cached_snapshot()
+        c_name = str(snap.get("country") or "").strip().lower()
+        iso_map = {
+            "india": "IN", "united states": "US", "united kingdom": "GB",
+            "canada": "CA", "australia": "AU", "germany": "DE",
+            "france": "FR", "japan": "JP", "singapore": "SG",
+            "united arab emirates": "AE", "brazil": "BR", "indonesia": "ID",
+        }
+        if c_name in iso_map:
+            return iso_map[c_name]
+    except Exception:
+        pass
     try:
         from core.region import home_country
         return home_country()
+    except Exception:
+        return ""
+
+
+def local_city() -> str:
+    """Current live city from live_location (for hyper-local morning news/weather)."""
+    try:
+        from core import live_location as _ll
+        return _ll.current_city()
     except Exception:
         return ""

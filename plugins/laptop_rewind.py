@@ -20,17 +20,12 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from core import outcome, screenview
+from core import outcome, redaction, screenview
 
 _BASE_DIR = Path(__file__).resolve().parent.parent
 _DB_PATH = _BASE_DIR / "memory" / "rewind_timeline.sqlite3"
 _MAX_ROWS = 1500
 _POLL_S = 2.5
-
-_SECRET_RE = re.compile(
-    r"(?i)(sk-[a-z0-9]{16,}|AIza[0-9A-Za-z\-_]{20,}|ghp_[0-9A-Za-z]{20,}|"
-    r"-----BEGIN [A-Z ]+PRIVATE KEY-----|password\s*[:=]\s*\S+)"
-)
 
 PLUGIN = {
     "name": "laptop_rewind",
@@ -111,8 +106,9 @@ def _record_entry(kind: str, app: str, title: str, snippet: str, digest: str) ->
 def _read_clipboard_safe() -> str:
     try:
         import pyperclip
+        from core import redaction
         txt = str(pyperclip.paste() or "").strip()
-        if not txt or len(txt) < 4 or _SECRET_RE.search(txt):
+        if not txt or len(txt) < 4 or redaction.contains_secret(txt):
             return ""
         return txt[:1500]
     except Exception:
@@ -447,6 +443,24 @@ def run(parameters: dict, player=None, session_memory=None) -> str:
         if action == "recent":
             rows = _query_timeline("", minutes_ago=mins, limit=12)
             return outcome.done(_format_rows(rows))
+
+        if action == "recap":
+            from core import session_compress
+            rows = _query_timeline("", minutes_ago=mins if mins else 120, limit=40)
+            turns = [
+                {"role": str(r.get("app") or "app"), "text": redaction.redact(str(r.get("title") or ""))}
+                for r in rows
+            ]
+            if not turns:
+                return outcome.done("No recent timeline activity to recap.")
+            compressed = session_compress.rule_based_precompress(turns)
+            recap = "\n".join(f"- {t['role']}: {t['text']}" for t in compressed)
+            if player:
+                try:
+                    player.show_content(f"Activity Recap (last {mins or 120}m)", recap)
+                except Exception:
+                    pass
+            return outcome.done(recap[:1200])
 
         if action == "search":
             q = str(params.get("query") or "").strip()

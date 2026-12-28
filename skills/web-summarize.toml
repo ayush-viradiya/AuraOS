@@ -1,0 +1,10 @@
+name = "web-summarize"
+version = "1.0.0"
+category = "research"
+description = "Fetch a webpage and summarize its key takeaways."
+inputs = ["url"]
+required_tools = ["web_search"]
+
+[[steps]]
+kind = "note"
+text = "Fetch and summarize key takeaways from {url}"

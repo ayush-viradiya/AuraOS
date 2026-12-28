@@ -1,0 +1,14 @@
+name = "calendar-prep"
+version = "1.0.0"
+category = "productivity"
+description = "Prepare briefing materials for upcoming calendar events."
+inputs = ["topic"]
+required_tools = ["calendar", "recall_all"]
+
+[[steps]]
+kind = "memory_search"
+query = "{topic}"
+
+[[steps]]
+kind = "note"
+text = "Briefing notes ready for calendar topic: {topic}"

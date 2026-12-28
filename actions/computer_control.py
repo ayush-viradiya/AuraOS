@@ -678,8 +678,15 @@ def computer_control(
             keys = [k.strip() for k in raw.split("+")] if isinstance(raw, str) else raw
             return _hotkey(*keys)
 
-        if action == "press":
+        if action in ("press", "key"):
             return _press(params.get("key", "enter"))
+
+        if action in ("lock_screen", "lock"):
+            if platform.system() == "Windows":
+                import ctypes
+                ctypes.windll.user32.LockWorkStation()
+                return "Windows screen locked."
+            return "Use face_lock(action='lock') to lock the assistant."
 
         if action == "scroll":
             return _scroll(

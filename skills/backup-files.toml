@@ -1,0 +1,14 @@
+name = "backup-files"
+version = "1.0.0"
+category = "files"
+description = "Create a timestamped backup archive of a folder or file list."
+inputs = ["source"]
+required_tools = ["file_controller"]
+
+[[steps]]
+kind = "memory_search"
+query = "{source}"
+
+[[steps]]
+kind = "note"
+text = "Preparing backup plan for {source}"

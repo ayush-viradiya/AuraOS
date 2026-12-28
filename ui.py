@@ -285,7 +285,13 @@ class JarvisUI:
 
     def show_content(self, title: str, text: str):
         """Thread-safe: display content in the panel below the HUD."""
-        self._win._content_sig.emit(title[:48], text[:4000])
+        # Long checklists and their diffs need every line visible before saving.
+        limit = 100000 if title.startswith("Task draft") else 4000
+        self._win._content_sig.emit(title[:64], text[:limit])
+
+    def show_operator_hint(self, text: str):
+        """Short-lived local feedback without opening a panel or archiving a transcript."""
+        self._win._operator_hint_sig.emit(text[:80])
 
     def show_security_alert(self, event: dict) -> None:
         """Thread-safe Qt bridge for security monitoring events."""
@@ -424,6 +430,22 @@ class JarvisUI:
     def clear_screen_highlights(self) -> None:
         """Thread-safe: clear any active desktop screen highlights."""
         self._win._highlight_sig.emit([])
+
+    def update_aura_pointer(self, cmd: dict) -> None:
+        """Thread-safe: move/click/label Aura's glowing visual desktop pointer."""
+        self._win._aura_pointer_sig.emit(dict(cmd or {"op": "hide"}))
+
+    def hide_aura_pointer(self) -> None:
+        """Thread-safe: hide Aura's glowing visual desktop pointer."""
+        self._win._aura_pointer_sig.emit({"op": "hide"})
+
+    def set_phone_mirror(self, show: bool) -> None:
+        """Thread-safe: show or hide the interactive live Android phone mirror."""
+        self._win._phone_mirror_sig.emit(bool(show))
+
+    def update_location(self, data: dict) -> None:
+        """Thread-safe: update the live location & weather HUD block."""
+        self._win._location_sig.emit(dict(data or {}))
 
     @property
     def assistant_name(self) -> str:

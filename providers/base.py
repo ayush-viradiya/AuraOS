@@ -204,8 +204,8 @@ class Msg:
             input_transcription=Transcription(text)))
 
     @staticmethod
-    def turn_end() -> "Msg":
-        return Msg(server_content=ServerContent(turn_complete=True))
+    def turn_end(*, interrupted: bool = False) -> "Msg":
+        return Msg(server_content=ServerContent(turn_complete=True, interrupted=interrupted))
 
     @staticmethod
     def calls(items: Sequence[FunctionCall]) -> "Msg":

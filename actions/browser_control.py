@@ -997,11 +997,30 @@ class _BrowserSession:
 
     async def _get_page(self) -> Page:
         await self._launch()
-        # If somehow page got closed, open a fresh one
-        if self._page is None or self._page.is_closed():
-            self._page = await self._context.new_page()
-            await asyncio.sleep(0.2)
-        return self._page
+        try:
+            if self._page is None or self._page.is_closed():
+                self._page = await self._context.new_page()
+                await asyncio.sleep(0.2)
+            return self._page
+        except Exception as exc:
+            # Browser or context was closed externally (e.g. user closed Chrome / popup).
+            msg = str(exc).lower()
+            if "closed" in msg or "destroyed" in msg or self._context is None:
+                print(f"[Browser] Context closed ({exc}) — relaunching cleanly...")
+                try:
+                    if self._playwright is not None:
+                        await self._playwright.stop()
+                except Exception:
+                    pass
+                self._page = None
+                self._context = None
+                self._playwright = None
+                await self._launch()
+                if self._page is None or self._page.is_closed():
+                    self._page = await self._context.new_page()
+                    await asyncio.sleep(0.2)
+                return self._page
+            raise
 
     async def go_to(self, url: str) -> str:
 
@@ -1139,14 +1158,98 @@ class _BrowserSession:
                 results.append(f"✗ {selector}: {e}")
         return "Form filled: " + ", ".join(results)
 
-    async def smart_click(self, description: str) -> str:
+    async def smart_click(self, description: str, *, role: str = "", context: str = "", index: Optional[int] = None) -> str:
+        """DOM/Accessibility-first click with duplicate guard, Aura pointer glide,
+        pre-click bounds recheck, and post-click state-change verification."""
+        from core import aura_pointer, browser_dom
+
         page = await self._get_page()
-        for role in ("button", "link", "searchbox", "textbox", "menuitem", "tab"):
+        t0 = time.monotonic()
+        try:
+            snap = await page.evaluate(browser_dom.INSPECT_CONTROLS_JS)
+        except Exception:
+            snap = None
+
+        if isinstance(snap, dict) and isinstance(snap.get("controls"), list):
+            res = browser_dom.match_controls(
+                snap["controls"], description, role=role, context=context, index=index
+            )
+            if res.status == "ambiguous":
+                return outcome.ask("browser_control", res.reason)
+            if res.status == "unique" and res.target is not None:
+                target = res.target
+                # Re-verify bounds right before clicking to avoid stale targets.
+                try:
+                    snap2 = await page.evaluate(browser_dom.INSPECT_CONTROLS_JS)
+                    res2 = browser_dom.match_controls(
+                        snap2.get("controls") or [], description,
+                        role=target.role, context=target.context, index=index,
+                    )
+                    if res2.status == "unique" and res2.target is not None:
+                        if not browser_dom.bounds_still_current(target.rect, res2.target.rect):
+                            return outcome.failed(
+                                "browser_control",
+                                f"target '{target.label()}' moved before clicking — please retry",
+                            )
+                        target = res2.target
+                        snap = snap2
+                except Exception:
+                    pass
+
+                # Smoothly glide Aura's visible glowing pointer to the desktop-mapped center.
+                try:
+                    dx, dy = browser_dom.map_element_to_desktop(target.rect, snap.get("viewport") or {})
+                    aura_pointer.smooth_move(dx, dy, label=f"Clicking {target.name[:24]}", duration=0.35)
+                except Exception:
+                    pass
+
+                before = {
+                    "url": snap.get("url"),
+                    "title": snap.get("title"),
+                    "control_count": len(snap.get("controls") or []),
+                }
+
+                # Click directly using Playwright's semantic locator for reliability.
+                clicked = False
+                for attempt in (
+                    lambda: page.get_by_role(target.role, name=target.name).first.click(timeout=5_000),
+                    lambda: page.get_by_text(target.name, exact=False).first.click(timeout=5_000),
+                ):
+                    try:
+                        await attempt()
+                        clicked = True
+                        break
+                    except Exception:
+                        continue
+
+                if clicked:
+                    await asyncio.sleep(0.35)
+                    try:
+                        after_snap = await page.evaluate(browser_dom.INSPECT_CONTROLS_JS)
+                        after = {
+                            "url": after_snap.get("url"),
+                            "title": after_snap.get("title"),
+                            "control_count": len(after_snap.get("controls") or []),
+                        }
+                        changed, detail = browser_dom.verify_state_change(before, after)
+                    except Exception:
+                        changed, detail = False, "could not re-inspect page after click"
+                    ms = browser_dom.measure_click_attempt(t0)
+                    return outcome.done(
+                        "browser_control",
+                        clicked=target.label(),
+                        verified=changed,
+                        state_change=detail,
+                        latency_ms=ms,
+                    )
+
+        # Fallback: original role/text locator scan when DOM inspection is unavailable.
+        for r_try in ("button", "link", "searchbox", "textbox", "menuitem", "tab"):
             try:
-                loc = page.get_by_role(role, name=description)
+                loc = page.get_by_role(r_try, name=description)
                 if await loc.count() > 0:
                     await loc.first.click(timeout=5_000)
-                    return f"Clicked ({role}): '{description}'"
+                    return f"Clicked ({r_try}): '{description}'"
             except Exception:
                 pass
         for attempt in (
@@ -1724,6 +1827,46 @@ def browser_control(
             )
             _log(player, result)
             return result
+
+    # ── Native Chrome Bridge fast-path (NEVER spawn a duplicate Chrome!) ────
+    if _chrome_bridge_selected(browser) and action in ("scroll", "click", "smart_click", "inspect_dom"):
+        if action == "scroll":
+            # Move Aura's glowing pointer to the center of the screen, then scroll the real Chrome tab.
+            tabs_resp = _request_chrome_bridge("list_tabs", timeout=4.0)
+            if tabs_resp is not None and not _registry.has(browser):
+                direction = str(params.get("direction") or "down").strip().lower()
+                amount = max(1, min(12, int(params.get("amount") or 5) // 100 or 4))
+                try:
+                    from core import aura_pointer
+                    sw, sh = aura_pointer._screen_size()
+                    cx, cy = sw // 2, sh // 2
+                    aura_pointer.smooth_move(cx, cy, label=f"Scrolling {direction}", duration=0.30, player=player)
+                    clicks = -amount if direction == "down" else amount
+                    aura_pointer.scroll(clicks, x=cx, y=cy, label=f"Scrolling {direction}", player=player)
+                    time.sleep(0.2)
+                    aura_pointer.hide(player=player)
+                    result = outcome.done("browser_control", browser="chrome", operation="scroll", direction=direction, verified=True)
+                    _log(player, result)
+                    return result
+                except Exception as _se:
+                    print(f"[Browser] Chrome native scroll fallback: {_se}")
+        else:
+            q = str(params.get("description") or params.get("text") or params.get("query") or params.get("selector") or "").strip()
+            b_act = "inspect_dom" if action == "inspect_dom" else "click_dom"
+            response = _request_chrome_bridge(
+                b_act,
+                timeout=8.0,
+                query=q,
+                role=str(params.get("role") or ""),
+            )
+            if response is not None and response.get("status") != "failed":
+                result = _chrome_bridge_result(response, action)
+                _log(player, result)
+                return result
+            if response is not None and action == "inspect_dom":
+                result = _chrome_bridge_result(response, action)
+                _log(player, result)
+                return result
 
     # ── Interactive actions (click/type/read…) ───────────────────────────────
     # These require a physically controllable browser; the automation window

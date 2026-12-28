@@ -187,10 +187,25 @@ def save_assistant_config(assistant_name: str, user_name: str) -> None:
 
 
 # ── Assistant voice ──────────────────────────────────────────────────────────
-# Gemini Live prebuilt voices. Names are proper nouns — identical in every
-# language, so this list is safe to show verbatim in any locale.
-AVAILABLE_VOICES = ["Charon", "Puck", "Kore", "Fenrir", "Aoede"]
-DEFAULT_VOICE    = "Charon"
+# Gemini Live prebuilt native-audio voices (names are proper nouns — identical
+# in every language). Default is Orus: firm, warm, natural human presence.
+AVAILABLE_VOICES = [
+    "Orus", "Algieba", "Enceladus", "Achird", "Charon",
+    "Puck", "Fenrir", "Aoede", "Kore", "Sulafat",
+]
+VOICE_PROFILES = {
+    "Orus":      "Warm, confident, deeply natural — flagship JARVIS vibe",
+    "Algieba":   "Smooth, velvety, effortlessly human studio tone",
+    "Enceladus": "Breathy, intimate, ultra-realistic human texture",
+    "Achird":    "Friendly, relaxed, natural everyday companion",
+    "Charon":    "Deep, calm, classic informative tone",
+    "Puck":      "Lively, upbeat, expressive and energetic",
+    "Fenrir":    "Bold, rich, passionate and dynamic",
+    "Aoede":     "Warm, breezy, light and conversational",
+    "Kore":      "Clear, grounded, balanced and articulate",
+    "Sulafat":   "Soft, warm, reassuring and gentle",
+}
+DEFAULT_VOICE    = "Orus"
 
 
 def get_voice() -> str:

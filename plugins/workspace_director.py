@@ -258,6 +258,13 @@ def _build_worker(goal: str, proj_name: str, port: int, with_art: bool, player) 
         except Exception:
             pass
 
+        if not with_art:
+            try:
+                from core import web_design_skills
+                if web_design_skills.detect_domain(goal) in ("food", "footwear_fashion"):
+                    with_art = True
+            except Exception:
+                pass
         art_note = ""
         if with_art:
             try:
@@ -275,17 +282,47 @@ def _build_worker(goal: str, proj_name: str, port: int, with_art: bool, player) 
             except Exception:
                 pass
 
-        _log("3/5 Designing architecture & generating code...")
-        prompt = (
-            f"Build a complete, visually stunning, working static web application for:\n"
-            f"GOAL: {goal}\n"
-            f"{art_note}\n"
-            "Return JSON ONLY mapping relative file paths to their full source code:\n"
-            '{"index.html": "...", "styles.css": "...", "app.js": "..."}\n'
-            "Make it self-contained (no npm build step needed), responsive, dark-mode polished, "
-            "with interactive features and zero placeholder TODOs."
-        )
-        files = gemini.as_json(prompt, tier=gemini.SMART, timeout_ms=45_000)
+        _log("3/5 Cloud AI Architect designing blueprint & workflow...")
+        files: dict[str, str] = {}
+        try:
+            from core import cloud_coder
+            arch_brain, blueprint = cloud_coder.design_workflow(
+                goal + (f"\n{art_note}" if art_note else ""),
+                language="html",
+                is_web=True,
+            )
+            _log(f"Blueprint ready via {arch_brain} (brand: {blueprint.get('brand_name') or proj_name})")
+            for fi in (blueprint.get("files") or []):
+                fp = str(fi.get("path") or "").strip()
+                if not fp:
+                    continue
+                coder_brain, code = cloud_coder.generate_file(
+                    fi,
+                    description=goal + (f"\n{art_note}" if art_note else ""),
+                    blueprint=blueprint,
+                    already_written=files,
+                    language="html",
+                    is_web=True,
+                )
+                files[fp] = code
+                _log(f"Generated {fp} ({len(code)} chars via {coder_brain})")
+        except Exception as ce:
+            _log(f"Cloud architect fallback ({type(ce).__name__})...")
+
+        if not files:
+            prompt = (
+                f"Build a complete, visually stunning, working static web application for:\n"
+                f"GOAL: {goal}\n"
+                f"{art_note}\n"
+                "Return JSON ONLY mapping relative file paths to their full source code:\n"
+                '{"index.html": "...", "styles.css": "...", "app.js": "..."}\n'
+                "Make it self-contained (no npm build step needed), responsive, dark-mode polished, "
+                "with interactive features and zero placeholder TODOs."
+            )
+            fallback_files = gemini.as_json(prompt, tier=gemini.SMART, timeout_ms=45_000)
+            if isinstance(fallback_files, dict) and fallback_files:
+                files = fallback_files
+
         if not isinstance(files, dict) or not files:
             files = {
                 "index.html": (
@@ -304,6 +341,28 @@ def _build_worker(goal: str, proj_name: str, port: int, with_art: bool, player) 
 
         written = _stream_write_project_files(proj_dir, files, on_progress=_log, open_in_vscode=True)
         _log(f"4/5 Wrote {len(written)} files live into {proj_dir}")
+
+        # Stage 3A: Instant deterministic cross-file DOM contract & anti-slop audit BEFORE booting Chrome!
+        try:
+            from core import cloud_coder
+            contract_issues = cloud_coder.audit_dom_contract(files)
+            if contract_issues:
+                _log(f"Static contract audit caught {len(contract_issues)} issue(s) — auto-fixing before preview...")
+                fix_target = "app.js" if any("HOISTING_BUG" in x or "MISSING_DOM_IDS" in x or "PRELOADER" in x for x in contract_issues) else "index.html"
+                if fix_target in files:
+                    rb, fixed = cloud_coder.repair_file(
+                        fix_target,
+                        str(files[fix_target]),
+                        "STATIC CONTRACT AUDIT ERRORS:\n" + "\n".join(contract_issues),
+                        blueprint=locals().get("blueprint"),
+                        already_written=files,
+                    )
+                    if fixed:
+                        files[fix_target] = fixed
+                        (proj_dir / fix_target).write_text(fixed, encoding="utf-8")
+                        _log(f"Pre-flight fixed {fix_target} via {rb}")
+        except Exception as ae:
+            _log(f"Static audit skipped: {ae}")
 
         real_port = _free_port(port)
         with _LOCK:
@@ -326,7 +385,129 @@ def _build_worker(goal: str, proj_name: str, port: int, with_art: bool, player) 
             _STATE["project_dir"] = str(proj_dir)
             _STATE["url"] = url
 
-        _log(f"5/5 Server live at {url} — opening Chrome on the right...")
+        _log(f"5/5 Server live at {url} — multi-viewport Chrome QA + interaction test + Vision critique...")
+        hero_png = str(proj_dir / "_preview_hero.png")
+        mid_png = str(proj_dir / "_preview_mid.png")
+        mobile_png = str(proj_dir / "_preview_mobile.png")
+        final_score = 0
+        final_issues: list[str] = []
+        runtime_summary = ""
+        try:
+            from core import cloud_coder
+            for repair_round in range(3):
+                chk = cloud_coder.verify_web_runtime(
+                    url,
+                    screenshot_path=hero_png,
+                    mid_screenshot_path=mid_png,
+                    mobile_screenshot_path=mobile_png,
+                    test_interactions=True,
+                )
+                if not chk.get("checked"):
+                    break
+                if chk.get("ok"):
+                    cw, ch = chk.get("canvas_size") or (0, 0)
+                    runtime_summary = (
+                        f"0 errors | desktop_overflow={chk.get('horizontal_overflow')} | "
+                        f"mobile_overflow={chk.get('mobile_overflow')} | "
+                        f"buttons={chk.get('button_count', 0)} | "
+                        f"clicked={chk.get('interactions_tested', 0)} | canvas={cw}x{ch}"
+                    )
+                    _log(f"Runtime OK in Chrome: {runtime_summary}")
+                    break
+                err_txt = "\n".join(chk.get("errors") or [])
+                _log(f"Caught live Chrome error(s) (round {repair_round + 1}/2): {err_txt[:180]}")
+                if repair_round >= 2:
+                    runtime_summary = f"remaining_errors: {err_txt[:240]}"
+                    break
+                target_file = "app.js" if "app.js" in files else next(iter(files.keys()), "")
+                if ".css" in err_txt.lower() or "overflow" in err_txt.lower():
+                    target_file = "styles.css" if "styles.css" in files else target_file
+                elif ".html" in err_txt.lower() or "blank_page" in err_txt.lower():
+                    target_file = "index.html" if "index.html" in files else target_file
+                if target_file and target_file in files:
+                    try:
+                        rb, fixed = cloud_coder.repair_file(
+                            target_file,
+                            str(files[target_file]),
+                            err_txt,
+                            blueprint=locals().get("blueprint"),
+                            already_written=files,
+                        )
+                        if fixed:
+                            files[target_file] = fixed
+                            (proj_dir / target_file).write_text(fixed, encoding="utf-8")
+                            _log(f"Auto-repaired {target_file} via {rb} — re-verifying...")
+                    except Exception as re_err:
+                        _log(f"Auto-repair error: {re_err}")
+                        break
+
+            # Stage 4: Multi-viewport Vision Art-Director loop (up to 2 rounds until score >= 9/10!)
+            shots = [hero_png, mid_png, mobile_png]
+            for polish_round in range(2):
+                existing_shots = [s for s in shots if Path(s).is_file()]
+                if not existing_shots:
+                    break
+                crit = cloud_coder.critique_screenshots(existing_shots, goal, locals().get("blueprint"))
+                final_score = int(crit.get("score") or 8)
+                final_issues = list(crit.get("issues") or [])
+                _log(
+                    f"Art-Director visual score (round {polish_round + 1}): {final_score}/10"
+                    + (f" — {'; '.join(final_issues[:2])}" if final_issues else "")
+                )
+                fix_inst = str(crit.get("fix_instructions") or "").strip()
+                t_file = str(crit.get("target_file") or "styles.css").strip()
+                if final_score >= 9 or not fix_inst or t_file not in files:
+                    break
+                try:
+                    pb, polished = cloud_coder.repair_file(
+                        t_file,
+                        str(files[t_file]),
+                        f"DESIGN POLISH (score {final_score}/10 -> target 9+):\nIssues: {final_issues}\nRequired fixes: {fix_inst}",
+                        blueprint=locals().get("blueprint"),
+                        already_written=files,
+                    )
+                    if polished:
+                        prev_code = files[t_file]
+                        files[t_file] = polished
+                        (proj_dir / t_file).write_text(polished, encoding="utf-8")
+                        recheck = cloud_coder.verify_web_runtime(
+                            url,
+                            screenshot_path=hero_png,
+                            mid_screenshot_path=mid_png,
+                            mobile_screenshot_path=mobile_png,
+                            test_interactions=True,
+                        )
+                        if recheck.get("checked") and not recheck.get("ok"):
+                            files[t_file] = prev_code
+                            (proj_dir / t_file).write_text(prev_code, encoding="utf-8")
+                            _log(f"Rolled back {t_file} polish after runtime error.")
+                            break
+                        _log(f"Polished {t_file} via {pb} and re-verified OK.")
+                except Exception as pe:
+                    _log(f"Visual polish skipped: {pe}")
+                    break
+
+            # Save concise QA report inside project folder
+            try:
+                bp = locals().get("blueprint") or {}
+                report = (
+                    f"# {bp.get('brand_name') or proj_name} — Build & QA Report\n\n"
+                    f"- **Goal:** {goal}\n"
+                    f"- **Live URL:** {url}\n"
+                    f"- **Domain:** {bp.get('domain', 'general')}\n"
+                    f"- **Architect AI:** {bp.get('_architect_brain', 'cloud')}\n"
+                    f"- **Runtime QA:** {runtime_summary or 'skipped'}\n"
+                    f"- **Art-Director Score:** {final_score}/10\n"
+                    f"- **Screenshots:** `_preview_hero.png`, `_preview_mid.png`, `_preview_mobile.png`\n"
+                    + (f"\n## Notes\n" + "\n".join(f"- {i}" for i in final_issues) if final_issues else "")
+                )
+                (proj_dir / "DESIGN_REPORT.md").write_text(report, encoding="utf-8")
+            except Exception:
+                pass
+        except Exception as ve:
+            _log(f"Runtime check skipped: {ve}")
+
+        _log(f"Opening Chrome on the right at {url}...")
         try:
             from actions.browser_control import browser_control
             from actions.window_control import window_control
@@ -341,6 +522,15 @@ def _build_worker(goal: str, proj_name: str, port: int, with_art: bool, player) 
             import webbrowser
             webbrowser.open(url)
         _log(f"Ready: {proj_dir} live at {url}")
+        try:
+            from core import smart_memory as _sm
+            _sm.remember(
+                f"Latest project built by workspace_director: {proj_name} at {proj_dir} — live preview at {url}",
+                tier="permanent",
+                category="relationship_or_project",
+            )
+        except Exception:
+            pass
     except Exception as e:
         if player:
             player.write_log(f"DIRECTOR error: {e}")

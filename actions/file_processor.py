@@ -201,9 +201,9 @@ def _process_pdf(path: Path, action: str, params: dict, speak=None) -> str:
                     text += (page.extract_text() or "") + "\n"
         except ImportError:
             try:
-                import PyPDF2
+                import pypdf
                 with open(path, "rb") as f:
-                    reader = PyPDF2.PdfReader(f)
+                    reader = pypdf.PdfReader(f)
                     for page in reader.pages:
                         text += (page.extract_text() or "") + "\n"
             except ImportError:
@@ -825,52 +825,208 @@ def _process_pptx(path: Path, action: str, params: dict, speak=None) -> str:
 from core import outcome
 
 
+def _strip_md(text: str) -> str:
+    """Remove inline Markdown markers for crisp rendered PDF text."""
+    import re
+    s = re.sub(r"\*\*(.*?)\*\*", r"\1", text)
+    s = re.sub(r"`(.*?)`", r"\1", s)
+    s = re.sub(r"__(.*?)__", r"\1", s)
+    return s.strip()
+
+
 def _text_to_pdf(src_path: Path, content: str) -> str:
-    """Render Markdown / text / docx content to a crisp multi-page A4 PDF."""
+    """Render Markdown / text content to a luxury, styled multi-page A4 PDF."""
+    import re
     import textwrap
     from PIL import Image, ImageDraw, ImageFont
 
     out = src_path.with_suffix(".pdf")
     w, h = 1240, 1754  # A4 at 150 DPI
-    margin_x, margin_y = 90, 90
-    max_chars = 88
+    margin_x, margin_y = 76, 72
+    footer_h = 54
+    content_w = w - margin_x * 2
 
-    try:
-        font_body = ImageFont.truetype("arial.ttf", 22)
-        font_h1 = ImageFont.truetype("arialbd.ttf", 30)
-    except Exception:
-        font_body = ImageFont.load_default()
-        font_h1 = font_body
+    # Palette (luxury editorial light theme for sharp printing & reading)
+    bg_white = (255, 255, 255)
+    navy = (11, 25, 44)
+    accent = (0, 150, 199)
+    slate = (51, 65, 85)
+    muted = (100, 116, 139)
+    zebra = (244, 248, 252)
+    border_col = (214, 226, 238)
 
-    wrapped_lines: list[tuple[str, bool]] = []
-    for raw_line in content.splitlines():
-        line = raw_line.rstrip()
-        is_hdr = line.startswith("#")
-        clean = line.lstrip("#").strip() if is_hdr else line
-        if not clean:
-            wrapped_lines.append(("", False))
-            continue
-        wrap_w = 64 if is_hdr else max_chars
-        for part in textwrap.wrap(clean, width=wrap_w) or [""]:
-            wrapped_lines.append((part, is_hdr))
+    def _font(names, size):
+        for nm in names:
+            try:
+                return ImageFont.truetype(nm, size)
+            except Exception:
+                continue
+        return ImageFont.load_default()
+
+    f_title = _font(("segoeuib.ttf", "arialbd.ttf"), 38)
+    f_h2 = _font(("segoeuib.ttf", "arialbd.ttf"), 25)
+    f_bold = _font(("segoeuib.ttf", "arialbd.ttf"), 20)
+    f_body = _font(("segoeui.ttf", "arial.ttf"), 20)
+    f_mono = _font(("consola.ttf", "cour.ttf", "arial.ttf"), 17)
+    f_small = _font(("segoeui.ttf", "arial.ttf"), 16)
 
     pages: list[Image.Image] = []
-    img = Image.new("RGB", (w, h), "white")
+    img = Image.new("RGB", (w, h), bg_white)
     draw = ImageDraw.Draw(img)
     y = margin_y
 
-    for text_line, is_hdr in wrapped_lines:
-        step_y = 42 if is_hdr else 30
-        if y + step_y > h - margin_y:
-            pages.append(img)
-            img = Image.new("RGB", (w, h), "white")
-            draw = ImageDraw.Draw(img)
-            y = margin_y
-        if text_line:
-            draw.text((margin_x, y), text_line, fill=(15, 23, 42), font=font_h1 if is_hdr else font_body)
-        y += step_y
+    def _new_page():
+        nonlocal img, draw, y
+        pages.append(img)
+        img = Image.new("RGB", (w, h), bg_white)
+        draw = ImageDraw.Draw(img)
+        y = margin_y
+
+    def _ensure_space(needed: int):
+        if y + needed > h - margin_y - footer_h:
+            _new_page()
+
+    def _draw_table(rows: list[list[str]]):
+        nonlocal y
+        if not rows:
+            return
+        ncols = max(len(r) for r in rows)
+        rows = [r + [""] * (ncols - len(r)) for r in rows]
+
+        # Proportional column widths tailored for 2-col overview & 3-col app tables.
+        if ncols == 2:
+            col_ws = [int(content_w * 0.72), content_w - int(content_w * 0.72)]
+        elif ncols == 3:
+            c0 = int(content_w * 0.08)
+            c1 = int(content_w * 0.40)
+            col_ws = [c0, c1, content_w - c0 - c1]
+        else:
+            cw = content_w // ncols
+            col_ws = [cw] * (ncols - 1) + [content_w - cw * (ncols - 1)]
+
+        row_h = 38
+        header = rows[0]
+        body_rows = rows[1:]
+
+        def _paint_header():
+            nonlocal y
+            _ensure_space(row_h + 12)
+            draw.rounded_rectangle([margin_x, y, margin_x + content_w, y + row_h], radius=5, fill=navy)
+            cx = margin_x
+            for ci, cell in enumerate(header):
+                draw.text((cx + 12, y + 9), _strip_md(cell), fill=bg_white, font=f_bold)
+                cx += col_ws[ci]
+            y += row_h + 2
+
+        _paint_header()
+        for r_idx, r in enumerate(body_rows):
+            if y + row_h > h - margin_y - footer_h:
+                _new_page()
+                _paint_header()
+            if r_idx % 2 == 1:
+                draw.rectangle([margin_x, y, margin_x + content_w, y + row_h], fill=zebra)
+            draw.line([margin_x, y + row_h, margin_x + content_w, y + row_h], fill=border_col, width=1)
+            cx = margin_x
+            for ci, cell in enumerate(r):
+                clean = _strip_md(cell)
+                is_pkg = ci == ncols - 1 and "." in clean and ncols >= 3
+                use_font = f_mono if is_pkg else (f_bold if ci == 1 and ncols >= 3 else f_body)
+                use_col = muted if is_pkg else navy if (ci == 1 and ncols >= 3) else slate
+                max_c = max(6, int(col_ws[ci] / (10.0 if is_pkg else 10.5)))
+                shown = clean if len(clean) <= max_c else clean[: max_c - 1] + "…"
+                draw.text((cx + 12, y + 9), shown, fill=use_col, font=use_font)
+                cx += col_ws[ci]
+            y += row_h
+        y += 16
+
+    lines = content.splitlines()
+    i = 0
+    while i < len(lines):
+        raw = lines[i].rstrip()
+        stripped = raw.strip()
+
+        # Blank line
+        if not stripped:
+            y += 10
+            i += 1
+            continue
+
+        # Horizontal divider
+        if re.fullmatch(r"[-*_]{3,}", stripped):
+            _ensure_space(20)
+            y += 6
+            draw.line([margin_x, y, margin_x + content_w, y], fill=border_col, width=2)
+            y += 14
+            i += 1
+            continue
+
+        # Markdown Table block
+        if stripped.startswith("|") and stripped.endswith("|"):
+            tbl_rows: list[list[str]] = []
+            while i < len(lines):
+                tl = lines[i].strip()
+                if not (tl.startswith("|") and tl.endswith("|")):
+                    break
+                cells = [c.strip() for c in tl.strip("|").split("|")]
+                # Skip alignment separator rows like `| :--- | ---: |`
+                if all(re.fullmatch(r":?-+:?", c) for c in cells if c):
+                    i += 1
+                    continue
+                tbl_rows.append(cells)
+                i += 1
+            _draw_table(tbl_rows)
+            continue
+
+        # H1 Banner Header
+        if stripped.startswith("# "):
+            title_txt = _strip_md(stripped[2:])
+            _ensure_space(104)
+            draw.rounded_rectangle([margin_x, y, margin_x + content_w, y + 86], radius=10, fill=navy)
+            draw.rectangle([margin_x, y, margin_x + 8, y + 86], fill=accent)
+            draw.text((margin_x + 28, y + 20), title_txt[:48], fill=bg_white, font=f_title)
+            y += 104
+            i += 1
+            continue
+
+        # H2 / H3 Section Header with accent bar
+        if stripped.startswith("##"):
+            hdr_txt = _strip_md(stripped.lstrip("#").strip())
+            _ensure_space(54)
+            y += 10
+            draw.rectangle([margin_x, y + 4, margin_x + 5, y + 32], fill=accent)
+            draw.text((margin_x + 16, y + 2), hdr_txt[:60], fill=navy, font=f_h2)
+            y += 44
+            i += 1
+            continue
+
+        # Regular paragraph / metadata line
+        clean = _strip_md(stripped)
+        is_meta = ":" in clean and stripped.startswith("**")
+        for part in textwrap.wrap(clean, width=82) or [""]:
+            _ensure_space(30)
+            if is_meta and ":" in part:
+                k, _, v = part.partition(":")
+                draw.text((margin_x, y), f"{k}:", fill=navy, font=f_bold)
+                kw = int(draw.textlength(f"{k}: ", font=f_bold))
+                draw.text((margin_x + kw, y), v.strip(), fill=slate, font=f_body)
+            else:
+                draw.text((margin_x, y), part, fill=slate, font=f_body)
+            y += 28
+        i += 1
 
     pages.append(img)
+
+    # Stamp clean footer with page numbers on every page.
+    total = len(pages)
+    for pi, pg in enumerate(pages, 1):
+        pd = ImageDraw.Draw(pg)
+        fy = h - margin_y + 4
+        pd.line([margin_x, fy - 12, margin_x + content_w, fy - 12], fill=border_col, width=1)
+        pd.text((margin_x, fy), "Generated by Aura OS", fill=muted, font=f_small)
+        p_lbl = f"Page {pi} of {total}"
+        pw = pd.textlength(p_lbl, font=f_small)
+        pd.text((margin_x + content_w - pw, fy), p_lbl, fill=muted, font=f_small)
+
     pages[0].save(str(out), "PDF", resolution=150.0, save_all=True, append_images=pages[1:])
     return f"Converted to PDF: {out.resolve()}"
 

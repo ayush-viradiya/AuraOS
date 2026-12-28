@@ -1,0 +1,14 @@
+name = "todo-from-notes"
+version = "1.0.0"
+category = "productivity"
+description = "Extract actionable todo items from unstructured notes."
+inputs = ["source"]
+required_tools = ["live_draft"]
+
+[[steps]]
+kind = "memory_search"
+query = "{source}"
+
+[[steps]]
+kind = "note"
+text = "Extract prioritized checklist items from {source}"

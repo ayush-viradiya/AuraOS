@@ -1,0 +1,10 @@
+name = "compare-docs"
+version = "1.0.0"
+category = "docs"
+description = "Compare two documents and summarize key differences."
+inputs = ["doc_a", "doc_b"]
+required_tools = ["file_processor"]
+
+[[steps]]
+kind = "note"
+text = "Compare {doc_a} against {doc_b} and highlight diffs"

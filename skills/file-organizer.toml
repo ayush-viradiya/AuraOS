@@ -1,0 +1,10 @@
+name = "file-organizer"
+version = "1.0.0"
+category = "files"
+description = "Organize loose files inside a folder by category (undoable)."
+inputs = ["folder"]
+required_tools = ["file_controller"]
+
+[[steps]]
+kind = "note"
+text = "Organize {folder} by file type with undo support"

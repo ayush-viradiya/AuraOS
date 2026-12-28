@@ -19,7 +19,7 @@ def _bridge_dir() -> Path:
     base = Path(os.environ.get(
         "LOCALAPPDATA", Path.home() / "AppData" / "Local"
     ))
-    return base / "Mark-LVII" / "JarvisChromeBridge"
+    return base / "AuraOS" / "JarvisChromeBridge"
 
 
 def _build_host(destination: Path) -> Path:

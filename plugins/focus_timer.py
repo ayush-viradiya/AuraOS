@@ -63,6 +63,30 @@ def _record_session(minutes: int, label: str) -> None:
     _STATS_FILE.write_text(json.dumps(data[-200:], indent=2), encoding="utf-8")
 
 
+def _break_advice() -> str:
+    """Weather & AQI-aware break coach powered by live_location."""
+    try:
+        from core import live_location as ll
+        snap = ll._load_cached_snapshot()
+        w = (snap.get("weather") or {}) if snap.get("ok") else {}
+        if not w:
+            return "Stand up, stretch, and hydrate for 5 minutes."
+        aqi = w.get("aqi")
+        precip = float(w.get("precip_mm") or 0.0)
+        temp = w.get("temp_c")
+        if aqi is not None and aqi >= 150:
+            return f"AQI is high ({aqi}) — take your 5-minute break indoors, stretch, and drink water."
+        if precip > 0.2:
+            return "It's raining outside — take an indoor stretch and coffee break."
+        if temp is not None and temp >= 38:
+            return f"It's very hot ({temp:.0f}°C) — rest indoors and hydrate."
+        if aqi is not None and aqi <= 75:
+            return f"Weather is clear and AQI is good ({aqi}) — great time for a quick 5-minute walk outside!"
+        return f"It's {temp:.0f}°C outside ({w.get('condition', '').lower()}) — stretch your eyes and grab some water."
+    except Exception:
+        return "Stand up, stretch, and hydrate for 5 minutes."
+
+
 def _timer_worker(minutes: int, label: str, player=None) -> None:
     while not _STOP.is_set():
         with _LOCK:
@@ -71,17 +95,18 @@ def _timer_worker(minutes: int, label: str, player=None) -> None:
             with _LOCK:
                 _STATE["running"] = False
             _record_session(minutes, label)
+            advice = _break_advice()
             try:
                 from core import inputlock
                 inputlock.speak(
-                    f"Your {minutes}-minute focus timer for {label or 'Focus'} is complete."
+                    f"Your {minutes}-minute focus timer for {label or 'Focus'} is complete. {advice}"
                 )
             except Exception:
                 pass
             if player:
                 try:
-                    player.write_log(f"Focus Timer: {minutes}m session '{label or 'Focus'}' complete!")
-                    player.show_content("FOCUS COMPLETE", f"Completed {minutes} minutes on: {label or 'Focus'}")
+                    player.write_log(f"Focus Timer: {minutes}m '{label or 'Focus'}' done — {advice}")
+                    player.show_content("FOCUS COMPLETE", f"Completed {minutes} minutes on: {label or 'Focus'}\n\nBreak Coach: {advice}")
                 except Exception:
                     pass
             return

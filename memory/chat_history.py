@@ -33,8 +33,52 @@ def append_message(tag: str, label: str, text: str) -> None:
 
 
 def clear_view() -> None:
-    """Hide earlier transcript entries in the UI without deleting their data."""
+    """Hide earlier transcript entries in the UI without deleting permanent memory.
+    Automatically distills important permanent facts into smart_memory FIRST and
+    prunes raw ephemeral chatter older than 7 days."""
+    try:
+        from core import smart_memory
+        smart_memory.distill_messages(visible_messages())
+        smart_memory.prune_expired()
+    except Exception:
+        pass
     _append({"type": "clear", "at": time.time()})
+    try:
+        prune_old(days=7)
+    except Exception:
+        pass
+
+
+def prune_old(days: int = 7) -> int:
+    """Remove raw transcript lines older than `days` AFTER distilling permanent facts."""
+    if not _PATH.exists():
+        return 0
+    cutoff = time.time() - max(1, int(days)) * 86400.0
+    kept: list[str] = []
+    removed = 0
+    old_msgs: list[dict] = []
+    with _LOCK, _PATH.open("r", encoding="utf-8") as stream:
+        for raw in stream:
+            try:
+                obj = json.loads(raw)
+                if isinstance(obj, dict) and float(obj.get("at") or 0) < cutoff:
+                    if obj.get("type") == "message":
+                        old_msgs.append(obj)
+                    removed += 1
+                    continue
+            except Exception:
+                pass
+            kept.append(raw if raw.endswith("\n") else raw + "\n")
+    if old_msgs:
+        try:
+            from core import smart_memory
+            smart_memory.distill_messages(old_msgs)
+        except Exception:
+            pass
+    if removed > 0:
+        with _LOCK, _PATH.open("w", encoding="utf-8") as stream:
+            stream.writelines(kept)
+    return removed
 
 
 def visible_messages() -> list[dict]:

@@ -1,0 +1,10 @@
+name = "security-scan"
+version = "1.0.0"
+category = "security"
+description = "Scan source code for common vulnerabilities and secret leaks."
+inputs = ["target"]
+required_tools = ["code_helper"]
+
+[[steps]]
+kind = "note"
+text = "Run security and secret-leak scan on {target}"

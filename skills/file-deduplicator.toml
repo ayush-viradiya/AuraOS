@@ -1,0 +1,10 @@
+name = "file-deduplicator"
+version = "1.0.0"
+category = "files"
+description = "Find duplicate files in a directory by comparing checksums."
+inputs = ["folder"]
+required_tools = ["file_controller"]
+
+[[steps]]
+kind = "note"
+text = "Scan {folder} for exact SHA-256 duplicate files"
