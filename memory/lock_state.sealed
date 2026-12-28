@@ -1,5 +1,5 @@
 {
-  "hmac": "eef3905ee7c5c6d7889894057a3afb0ade8e168d7fb119f23b116e46a29fdb32",
+  "hmac": "91fa1545f84df13629f45fad7c470b770422c5eeec6c0b74ed6bdbac6f21073f",
   "payload": {
     "code_hashes": {},
     "failed_attempts": 0,
@@ -11,8 +11,8 @@
     "locked": false,
     "locked_at": "",
     "lockout_until": 0.0,
-    "reason": "owner_face",
-    "seq": 69,
+    "reason": "duress_pin",
+    "seq": 71,
     "strict_hours": false,
     "version": 1
   }
