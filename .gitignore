@@ -16,6 +16,12 @@ config/whatsapp_web/
 *credentials*.json
 .env
 .env.*
+memory/.lock_seal.key
+memory/lock_state.sealed
+memory/*.key
+memory/*.sealed
+**/.lock_seal.key
+**/lock_state.sealed
 
 # ── Personal data the assistant accumulates about you ─────────────────────────
 memory/long_term.json
