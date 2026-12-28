@@ -1,0 +1,960 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#040b12">
+<title>Aura OS · Interactive demo</title>
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB2aWV3Qm94PSIwIDAgNjQgNTgiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJhIiB4Mj0iLjgiIHkyPSIxIj48c3RvcCBzdG9wLWNvbG9yPSIjZWFmZmZmIi8+PHN0b3Agb2Zmc2V0PSIuNDgiIHN0b3AtY29sb3I9IiM2M2ZhZmYiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMwMGEzZmYiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz48cGF0aCBmaWxsPSJ1cmwoI2EpIiBkPSJNMzIgMSA2MyA1Nkg1MUwzMiAyMiAxMyA1Nkgxem0wIDMxIDEzIDI0SDMzbC03LTEzeiIvPjwvc3ZnPg0K">
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--cyan:#5aeaff;--line:#1a3544;--soft:#8da8bc;--mono:Consolas,"Courier New",monospace;--bg:#040a11}
+body{margin:0;background:var(--bg);color:#ecf8ff;font:15px/1.5 "Segoe UI",system-ui,sans-serif;min-height:100svh;display:flex;flex-direction:column}
+body:before{content:"";position:fixed;inset:0;pointer-events:none;background:linear-gradient(90deg,#16345030 1px,transparent 1px),linear-gradient(#16345030 1px,transparent 1px);background-size:52px 52px;mask-image:radial-gradient(ellipse,#000 10%,transparent 82%);z-index:-1}
+body:after{content:"";position:fixed;inset:0;z-index:-2;background:radial-gradient(ellipse at 50% 41%,#08263c,transparent 54%),radial-gradient(ellipse at 50% 100%,#061b29,transparent 42%)}
+button,input,textarea,select{font:inherit;color:inherit}button,a{color:inherit;background:none;border:0;text-decoration:none;cursor:pointer;transition:.18s}
+button{padding:0;display:inline-flex;gap:9px;justify-content:center;align-items:center}
+button:hover,a:hover{color:var(--cyan)}button:active{transform:scale(.97)}button:focus-visible,a:focus-visible{outline:2px solid var(--cyan);outline-offset:3px}
+i{display:inline-flex;flex:none}i svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+header,footer,.strip,.metric,.panelhead,#tourbar,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header,footer{padding:0 4vw;background:#050c14cf}
+header{height:76px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:1fr auto 1fr}
+.brand{display:flex;align-items:center;font-size:21px;letter-spacing:3px;font-weight:700}
+.brand img{margin-right:13px;filter:drop-shadow(0 0 9px #0cf5)}.brand span{font-weight:400;color:var(--cyan);margin-left:6px}
+nav,.tools,#suggestions,.actions,.tabs{display:flex;align-items:center;gap:10px}
+nav{height:100%;gap:30px}nav button{height:100%;position:relative;font-size:14px;font-weight:500;color:var(--soft);padding:0 6px}
+nav .active{color:var(--cyan);background:linear-gradient(transparent 50%,#00c8ff0c)}
+nav .active:after{content:"";position:absolute;bottom:-1px;width:100%;height:2px;background:var(--cyan);box-shadow:0 0 14px #0cf}
+.tools{justify-content:flex-end;color:#aec3d3;gap:18px}.tools a{display:flex;border-left:1px solid var(--line);padding-left:20px}.tools button{height:36px;width:28px}
+main{flex:1;display:flex;flex-direction:column;max-width:1640px;width:100%;margin:auto;padding:0 4vw}
+.strip,footer,.state,small,.eyebrow,.tag{font:11px var(--mono);letter-spacing:1.45px;color:var(--soft)}
+.strip{margin-top:25px;position:relative}
+.strip span:first-child{color:#70f3c9}.strip span:nth-child(2){position:absolute;left:50%;transform:translateX(-50%);letter-spacing:3px;white-space:nowrap}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#56efba;box-shadow:0 0 12px #3effb4;margin-right:7px}
+.workspace{flex:1;display:grid;grid-template-columns:clamp(220px,20vw,300px) 1fr clamp(220px,20vw,300px);align-items:center;gap:1vw;padding:18px 0}
+aside{display:grid;gap:22px}section{border:1px solid var(--line);border-radius:15px;background:linear-gradient(120deg,#091724d9,#07111cba);padding:21px;position:relative;box-shadow:inset 0 1px #c2faff05}
+h2{display:flex;margin:0;align-items:center;gap:10px;font-size:16px;font-weight:600;letter-spacing:-.25px}h2 i,.browse,.metric strong,.state,.eyebrow{color:var(--cyan)}
+small{margin-left:auto;font-size:10px;background:#112433;padding:3px 6px;border-radius:4px}
+.metric{font-size:13px;color:#a6bece;margin-top:18px}.metric strong{font:14px var(--mono)}
+#graph{width:100%;display:block;height:42px;margin-top:6px}#meter{height:8px;margin:10px 0 3px;display:flex;gap:3px}
+#meter span{flex:1;background:#183143;border-radius:1px}#meter .used{background:#47dffb;box-shadow:0 0 6px #19aadc44}
+#logs{margin-top:17px;display:grid;gap:13px;font:12px/1.5 var(--mono);color:#a6c1d6}
+#logs div{display:flex;gap:9px;align-items:center;overflow:hidden;white-space:nowrap}#logs span{overflow:hidden;text-overflow:ellipsis}#logs time{font-size:11px;color:#7193aa}#logs div:first-child span{color:#63e5ed}
+#shortcuts{margin-top:12px}#shortcuts button{width:100%;justify-content:flex-start;text-align:left;gap:12px;border-bottom:1px solid #183040;padding:14px 0;font-size:14px;font-weight:500}
+#shortcuts button:hover{padding-left:5px}
+#shortcuts i:first-child,.tile{color:var(--t,var(--cyan));background:color-mix(in srgb,currentColor 9%,transparent);width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;border-radius:10px}
+#shortcuts i:last-child{margin-left:auto;color:#7596ab}#shortcuts i:last-child svg,.browse svg,footer svg{width:15px;height:15px}
+.browse{font-size:13px;margin:18px auto 0;display:flex}.browse:hover{color:white}
+article{text-align:center;min-width:0;display:grid;justify-items:center}
+.orb{position:relative;width:min(107%,58svh,700px);aspect-ratio:1;display:grid;place-items:center}
+#core{width:100%;position:absolute;inset:0;pointer-events:none}
+.orb button{position:absolute;width:23%;height:23%;border-radius:50%;filter:drop-shadow(0 0 15px #00c9ff91)}
+.orb button:hover{transform:scale(1.12)}.orb img{width:75%}
+.state{display:flex;gap:14px;align-items:center;letter-spacing:3px;font-size:12px;margin-top:-6px}
+.state span{height:1px;width:42px;background:linear-gradient(90deg,transparent,#39bddb)}.state span:last-child{transform:rotate(180deg)}
+h1{font-size:clamp(22px,2.25vw,36px);margin:9px 0 0;font-weight:500;letter-spacing:-.8px;line-height:1.25;max-width:95%;overflow-wrap:anywhere}
+h1.long{font-size:18px;line-height:1.5}
+.dock{width:min(790px,100%);margin:10px auto 32px}
+#command,.field{display:flex;align-items:center;padding:9px 10px 9px 16px;background:#091723;border:1px solid #23647c;border-radius:18px;gap:14px;box-shadow:0 0 32px #00ceff0b,inset 0 1px #86edff0c}
+#command:focus-within,.field:focus-within{border-color:var(--cyan);box-shadow:0 0 23px #00ceff20}
+input,textarea,select{background:#081521;border:1px solid var(--line);border-radius:9px;padding:11px 14px;min-width:0;width:100%}
+#command input,.field input{flex:1;background:none;border:none;outline:0;padding:7px 0;font-size:16px}
+input::placeholder{color:#829aac}.mic{width:36px;color:var(--cyan);border-right:1px solid #265164;padding-right:14px;height:26px}.mic svg,.send svg{width:22px;height:22px}
+.send,.primary{background:var(--cyan);color:#031b25;border-radius:11px;font-weight:600;padding:11px 16px}.send{width:44px;height:44px;padding:0}
+.send:hover,.primary:hover{background:#a5f9ff;color:#00111c;box-shadow:0 0 18px #65fcff44}
+kbd{font:13px var(--mono);padding:2px 7px;border:1px solid #294152;border-radius:5px;color:#86a4b6}
+#suggestions{justify-content:center;flex-wrap:wrap;margin-top:15px}
+#suggestions button,.secondary,.tabs button{border:1px solid #203949;border-radius:24px;padding:7px 14px;background:#0a1723a8;color:#b6ccdb;font-size:13px}
+#suggestions button:hover,.secondary:hover,.tabs button:hover,.tabs .selected{border-color:#378da2;color:var(--cyan);background:#092735}
+footer{height:47px;border-top:1px solid var(--line);font-size:10px}footer button{font:12px "Segoe UI",sans-serif}
+dialog{width:min(710px,94vw);background:#08131f;border:1px solid #2c5267;box-shadow:0 30px 130px #000b,0 0 60px #009aca12;padding:0;border-radius:20px;max-height:90svh;overflow:hidden}
+dialog[open]{display:flex;flex-direction:column;animation:in .21s ease-out}dialog::backdrop{background:#000711ad;backdrop-filter:blur(9px)}
+.panelhead,#tourbar{background:#0b1d2b;padding:18px 24px;border-bottom:1px solid var(--line)}
+.panelhead h2{margin-right:auto;font-size:19px}.panelhead button{padding:5px}
+#view{overflow:auto;padding:24px;overflow-wrap:anywhere;scrollbar-color:#2c5b70 transparent}
+#tourbar{border-top:1px solid var(--line);border-bottom:0;padding:13px 22px}#tourbar:empty,[hidden]{display:none!important}
+@keyframes in{from{opacity:0;transform:translateY(10px)}}
+@media(max-height:800px) and (min-width:901px){
+ header{height:62px}.strip{margin-top:17px}.workspace{padding:6px 0}.dock{margin:12px auto 17px}.orb{width:min(104%,54svh)}section{padding:16px}aside{gap:15px}#shortcuts button{padding:12px 0}footer{height:38px}
+}
+@media(max-width:1050px){nav{gap:14px}section{padding:15px}.workspace{grid-template-columns:208px 1fr 208px}#shortcuts button{gap:8px;font-size:13px}}
+@media(max-width:900px){
+ .workspace{display:contents}article{order:1;margin:auto 0}.dock{order:2;margin:24px auto}.right{order:3}.left{order:4;grid-template-columns:1fr 1fr;margin:15px 0;gap:12px;min-width:0}.left section{min-width:0}
+ .orb{width:min(100%,53svh,510px)}#shortcuts{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
+ .tools{gap:10px}.tools a{padding-left:10px}.brand{font-size:16px}.brand img{width:30px;margin-right:8px}
+}
+@media(max-width:720px){
+ header{height:auto;display:flex;flex-wrap:wrap;gap:0;padding:14px 4vw 0}nav{order:3;width:100%;height:48px;justify-content:space-around;gap:5px}nav button{font-size:13px;gap:5px;padding:0}nav i svg{width:15px}
+ .strip{margin-top:17px;font-size:10px}.strip span:nth-child(2){position:static;transform:none;letter-spacing:1.5px}#clock,kbd{display:none}
+ #suggestions{gap:7px;margin-top:12px}#suggestions button{font-size:12px;padding:6px 10px}
+ .state{font-size:10px}h1{font-size:25px}#command{gap:9px;padding:7px 8px 7px 14px}.send{width:39px;height:39px}
+ #shortcuts{gap:0 8px}#shortcuts i:last-child{display:none}#shortcuts i:first-child{width:29px;height:29px}#shortcuts button{font-size:12px}
+ .left{grid-template-columns:1fr}footer{letter-spacing:.5px;font-size:9px}footer button{font-size:11px}
+ #view,.panelhead{padding:16px}.panelhead h2{font-size:16px}.tools{gap:14px}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+h3{font-size:25px;font-weight:550;letter-spacing:-.6px;margin:10px 0 5px}p{color:#abc2d3;margin:6px 0 20px}.actions,.tabs{flex-wrap:wrap;margin:16px 0;gap:9px}
+.secondary,.tabs button{border-radius:9px;font-size:14px;padding:10px 14px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px}
+.cards button,.step,.output{display:flex;flex-direction:column;align-items:start;text-align:left;gap:6px;padding:16px;background:#0c1d2b;border:1px solid #1c3849;border-radius:12px}
+.cards button:hover{border-color:#3ca0bd;background:#102b3d}.cards span:last-child{color:#a2bdcc;font-size:13px}
+.tag{font-size:10px;color:#60e2f7}.output,.step{margin:10px 0;white-space:pre-wrap}.output{max-height:240px;overflow:auto}.step.row{flex-direction:row}
+.desktop{background:radial-gradient(ellipse at 70% 25%,#265aaa,transparent 54%),linear-gradient(125deg,#252460,#04596d);border-radius:14px;overflow:hidden;padding:16px}
+.wall{height:250px;display:grid;align-content:center;justify-items:center;letter-spacing:8px;gap:14px}.desktop .tabs{margin:16px auto 0;justify-content:center}.window{padding:16px;background:#091724;border-radius:12px}.window .row{margin:8px 0}.window textarea{resize:vertical}.field{border-radius:12px;padding:6px 10px}#results{margin-top:16px}
+.phone{max-width:270px;margin:auto;padding:17px;border:5px solid #243b50;border-radius:32px;background:linear-gradient(155deg,#193851,#05101c)}
+.phone .row{font:12px var(--mono);margin-bottom:22px}.phone h2{border-bottom:1px solid #ffffff22;padding-bottom:10px}
+#messages{height:236px;overflow:auto}#messages div{border-radius:12px;padding:10px;background:#1a3950;width:fit-content;max-width:92%;margin:12px 0;font-size:14px}#messages div:nth-child(even){background:#0f626e;margin-left:auto}
+.scanner,.network{height:230px;display:grid;place-content:center;justify-items:center;position:relative;border-radius:16px;overflow:hidden;background:radial-gradient(ellipse,#123c51,#081a2b);gap:12px}
+.scanner svg{width:110px;height:110px;stroke-width:.7}.scanner{color:#6ad6ff}.scanning:after{content:"";height:2px;background:cyan;position:absolute;inset:0 0 auto;box-shadow:0 0 24px cyan;animation:scan 1.2s linear}
+@keyframes scan{to{top:100%}}
+.good,.done,.choices .good{color:#64f5bb}.bad,.choices .bad,.listening{color:#ff8eaa}
+.network{margin-bottom:15px;background:linear-gradient(26deg,transparent 49.7%,#306584 50%,transparent 50.3%),linear-gradient(-26deg,transparent 49.7%,#306584 50%,transparent 50.3%),radial-gradient(ellipse,#123c51,#081a2b)}
+.network span{position:absolute;top:8%;left:5%;max-width:40%;padding:8px 12px;border-radius:12px;background:#132f46;border:1px solid #357390;font-size:13px;max-height:34%;overflow:auto}
+.network span:nth-of-type(even){right:5%;left:auto}.network span:nth-of-type(n+3){top:auto;bottom:8%}
+.choices{display:grid;gap:8px}.digits{font:clamp(48px,12vw,94px) var(--mono);color:var(--cyan);text-align:center;padding:22px}
+@media(max-width:490px){.desktop{padding:8px}.desktop button,.tabs button,.secondary,.primary{padding:9px;font-size:13px}.desktop .tabs button i{display:none}.window{padding:9px}.cards{grid-template-columns:1fr}.panelhead h2{overflow-wrap:anywhere}#tourbar{padding:10px;gap:4px}}
+
+#face{width:190px;display:block}.scanner{height:252px}.scanner strong{text-align:center}
+.autopilot{position:relative;font-size:14px}.autopilot .window{min-height:210px}.autopilot .tabs{font-weight:600}.autopilot #query{min-height:39px}.autopilot .output{padding:10px}
+#pointer{position:absolute;left:80%;top:20%;color:var(--cyan);font-size:28px;transform:rotate(230deg);pointer-events:none;text-shadow:0 0 12px #1aeaff;transition:top .7s ease,left .7s ease}
+#stepLog{font:13px/1.5 var(--mono);color:var(--cyan)}
+@media(max-width:480px){.autopilot{font-size:13px}.autopilot .window{min-height:225px}#suggestions{display:grid;grid-template-columns:auto auto}#suggestions button{min-height:34px}}
+@media(prefers-reduced-motion:reduce){#pointer{transition:none}}
+</style>
+</head>
+<body>
+<header>
+ <div class="brand"><img src="data:image/svg+xml;base64,PHN2ZyB2aWV3Qm94PSIwIDAgNjQgNTgiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJhIiB4Mj0iLjgiIHkyPSIxIj48c3RvcCBzdG9wLWNvbG9yPSIjZWFmZmZmIi8+PHN0b3Agb2Zmc2V0PSIuNDgiIHN0b3AtY29sb3I9IiM2M2ZhZmYiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMwMGEzZmYiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz48cGF0aCBmaWxsPSJ1cmwoI2EpIiBkPSJNMzIgMSA2MyA1Nkg1MUwzMiAyMiAxMyA1Nkgxem0wIDMxIDEzIDI0SDMzbC03LTEzeiIvPjwvc3ZnPg0K" width="38" alt="">AURA<span>OS</span></div>
+ <nav><button data-act="home" class="active"><i data-i="pulse"></i>Console</button><button data-act="library"><i data-i="grid"></i>Playground</button><button data-act="tour"><i data-i="play"></i>Guided tour</button></nav>
+ <div class="tools"><button data-act="sound" title="Enable spoken replies" aria-label="Enable spoken replies"><i data-i="mute"></i></button><button data-act="full" title="Fullscreen" aria-label="Fullscreen"><i data-i="full"></i></button><a href="https://github.com/ayush-viradiya/AuraOS" target="_blank" rel="noopener" aria-label="GitHub repository"><i data-i="github"></i></a></div>
+</header>
+<main>
+ <div class="strip"><span><b class="dot"></b> SYSTEM ONLINE</span><span>INTERACTIVE DEMO</span><time id="clock"></time></div>
+ <div class="workspace">
+  <aside class="left">
+   <section><h2><i data-i="pulse"></i>System vitals<small>SIM</small></h2>
+    <div class="metric">CPU load<strong id="cpu">24%</strong></div><canvas id="graph" width="430" height="86" aria-label="Simulated CPU activity"></canvas>
+    <div class="metric">Memory<strong id="ram">6.4 GB</strong></div><div id="meter"></div>
+   </section>
+   <section><h2><i data-i="terminal"></i>Activity log</h2><div id="logs"></div></section>
+  </aside>
+  <article>
+   <div class="orb"><canvas id="core" width="900" height="900" aria-hidden="true"></canvas>
+   <button data-act="core" aria-label="Switch core color" title="Switch core color"><img src="data:image/svg+xml;base64,PHN2ZyB2aWV3Qm94PSIwIDAgNjQgNTgiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJhIiB4Mj0iLjgiIHkyPSIxIj48c3RvcCBzdG9wLWNvbG9yPSIjZWFmZmZmIi8+PHN0b3Agb2Zmc2V0PSIuNDgiIHN0b3AtY29sb3I9IiM2M2ZhZmYiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMwMGEzZmYiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz48cGF0aCBmaWxsPSJ1cmwoI2EpIiBkPSJNMzIgMSA2MyA1Nkg1MUwzMiAyMiAxMyA1Nkgxem0wIDMxIDEzIDI0SDMzbC03LTEzeiIvPjwvc3ZnPg0K" alt=""></button></div>
+   <div class="state"><span></span><label id="state">AURA READY</label><span></span></div>
+   <h1 id="reply" aria-live="polite">How can I help you?</h1>
+  </article>
+  <aside class="right">
+   <section><h2><i data-i="bolt"></i>Quick launch</h2><div id="shortcuts"></div>
+    <button class="browse" data-act="library">Explore all features <i data-i="arrow"></i></button>
+   </section>
+  </aside>
+ </div>
+ <div class="dock">
+  <form id="command"><button type="button" class="mic" data-act="mic" title="Voice input" aria-label="Voice input"><i data-i="mic"></i></button><input id="input" autocomplete="off" placeholder="Ask Aura or type a command..." aria-label="Command" maxlength="240"><kbd>/</kbd><button class="send" aria-label="Send command"><i data-i="send"></i></button></form>
+  <div id="suggestions"><button data-q="What can you do?">What can you do?</button><button data-q="Open Chrome">Open Chrome</button><button data-q="Quiz me">Quiz me</button><button data-q="Start a focus timer">Start a focus timer</button></div>
+ </div>
+</main>
+<footer><span>AURA OS &nbsp; / &nbsp; BY <a href="https://github.com/ayush-viradiya">AYUSH VIRADIYA</a></span><button data-act="about">Demo limits &amp; privacy <i data-i="info"></i></button></footer>
+<dialog id="panel" aria-labelledby="title"><div class="panelhead"><button data-act="back" aria-label="Back" id="back"><i data-i="left"></i></button><h2 id="title"></h2><button data-act="close" aria-label="Close"><i data-i="close"></i></button></div><div id="view"></div><div id="tourbar"></div></dialog>
+<noscript>Enable JavaScript to run the interactive Aura demo.</noscript>
+<script>
+// Curated example data. The panel distinguishes executable browser tools from scripted results.
+// Each row: source tool name, prompt, sample result OR @interactive handler.
+const catalog=[]
+function group(kind,rows){
+ for(const line of rows.trim().split('\n')){
+  const [slug,prompt,out]=line.split('|')
+  const name=slug.replace(/[_-]/g,' ').replace(/\b\w/g,c=>c.toUpperCase()).replace(/\b(Ai|Mcp|Pc|Hud|Pdf|Id|Ui)\b/g,c=>c.toUpperCase())
+  catalog.push([kind,name,prompt+'|'+out,out.startsWith('@')?out.slice(1):''])
+ }
+}
+group('Plugin',`
+screen_agent|Operate a virtual workstation|@desktop
+android_control|Send a message on the demo phone|@phone
+face_lock|Test owner and visitor samples|@scan
+mission_control|Build a briefing from your notes|@mission
+knowledge_graph|Connect session memories|@brain
+study_coach|Try a three-question quiz|@quiz
+live_draft|Edit and export a text file|@draft
+focus_timer|Start a focus session|@timer
+aura_diagnostics|Check this browser’s capabilities|@health
+adaptive_assistant|Adapt my morning briefing|Preference learned in the example: short replies. Today’s brief has three bullets and a focus block.
+ai_professor|Review a spaced-repetition card|Front: Which gas do plants absorb? Back: Carbon dioxide. Sample grade: Good. Next review in one day.
+ai_router|Pick a route for an offline note|Local model selected for the draft. Cloud fallback disabled in this example.
+apex_lab|Review a sample capability report|Sample checks: voice ready, desktop controls ready, phone disconnected. Connect the phone before mirroring.
+app_usage|Where did my morning go?|Editor 54 min · Browser 32 min · Meetings 14 min. Most active app: Editor.
+autonomous_academy|Review a proposed lesson|Candidate: prepare meeting notes. Needs review before it joins the lesson library.
+autopilot|Suggest an action when my battery drops|Battery at 18%. Suggested action: switch to battery saver and pause background scans.
+calendar|Show my afternoon agenda|14:00 Orbit review · 15:30 Study group · 17:00 Project handoff.
+deep_cortex|Combine my current context|Slides open, meeting in ten minutes, phone muted. Suggested next step: rehearse the project summary.
+device_portal|Move a note from phone to PC|Sample phone clipboard → desktop draft. “Bring the Orbit sketches.”
+dream_engine|Find a recurring routine|In this sample week, opening the editor often follows project notes. Suggested pair: notes + editor.
+eval_lab|Rehearse a tool failure|The example browser timed out. The task stays unverified and is ready for review.
+face_memory|Compare two sample profiles|Sample A matches the enrolled profile more closely. A weak second match is left unnamed.
+gesture_control|Map a hand gesture|Open palm → pause playback. Closed hand → resume. Camera is off.
+git_workspace|Summarize the Orbit branch|Feature branch: ui-refresh. Two modified files and one new test. No commits sent.
+gmail|Summarize a demo inbox|Two unread messages: design review moved to Friday, and the prototype is ready for feedback.
+holo_desk|Arrange a study workspace|Center: lecture. Left: outline. Right: flashcards. Study layout prepared in the example.
+hud_xray|Inspect the active window|Sample window: Notes. Editable area detected with Save and Export controls.
+image_studio|Design a reactor wallpaper|@studio
+brain_forge|Compare two advisor proposals|Advisor A favors early feedback. Advisor B favors stability. Joint proposal: test a small prototype first.
+knowledge_vault|Find the launch decision|Orbit notes · Friday was chosen so the team has time for a final rehearsal.
+laptop_rewind|Review recent demo activity|@rewind
+live_location|Preview a location card|Example location: a fictional Orbit campus. No GPS request or tracking.
+live_operator|Revise a quoted name|@live
+living_hud|Switch the reactor palette|@core
+macro_recorder|Inspect a recorded sequence|Open Notes → select heading → insert date. Review the three actions before replay.
+mcp_bridge|List sample connected tools|Demo server: local workspace. Two example tools: list documents and search notes.
+media_alchemist|Plan a media conversion|Sample input: lecture.mov. Output plan: extract audio and create a transcript. No file uploaded.
+multi_agent|Compare planning roles|Planner splits the outline. Writer drafts three sections. Critic flags a missing reference.
+network_guard|Inspect a network summary|Sample network: home. Two known devices and one unrecognized device pending review.
+night_shift|Preview Downloads cleanup|Six PDFs → Documents. Three images → Pictures. One ambiguous file stays for manual review.
+pc_doctor|Explain a slow workstation|Sample diagnosis: most memory is held by browser tabs. Save work before closing unused tabs.
+planet_watch|Track a sample orbital pass|Illustrative pass: southwest to northeast, peak elevation 48°. No live orbital data.
+posture_guard|Preview a posture reminder|Sample reminder: you have leaned forward for a while. Relax your shoulders and take a break.
+power_modes|Compare two power profiles|Balanced checks activity regularly. Saver reduces background polling on battery.
+pushup_counter|Inspect a sample movement cycle|Start → lower → return. One full repetition counted. A partial cycle is ignored.
+quick_timer|Set a one-minute timer|@short
+recall_all|Review the current session|@brain
+screen_copilot|Explain a demo warning|The sample app has unsaved edits. Save a copy before closing its window.
+screen_vision|Read a simulated screenshot|Detected heading: Project Orbit. Two visible buttons: Review and Export.
+self_healer|Rehearse a recovery|Example camera worker stopped. Restart requested, health probe passed, cooldown started.
+sentry_mode|Test a visitor alert|@scan
+shadow_browser|Review a background browsing task|Sample page title: Orbit release notes. Extracted three headings without changing desktop focus.
+skill_lab|Review a proposed plugin|Proposal: meeting checklist. Contract check complete. Approval still required before installation.
+skill_packs|Browse packaged workflows|@packs
+smart_clipboard|Clean sample text|@clean
+smart_desk|Preview privacy mode|Demo chat and mail windows minimized. Two handles saved for a later restore.
+system_audio_copilot|Summarize a lecture excerpt|Sample notes: orbits curve under gravity. Review the difference between mass and weight.
+teach_demo|Preview a reusable routine|Lesson: Start study time. Inputs: topic and duration. Steps: open notes, start timer, show quiz.
+telegram_beam|Simulate a document transfer|Orbit briefing queued for the sample chat. No network delivery.
+telegram_remote|Try a remote command|Sample /deck reply: PC online · one pending task · phone disconnected.
+ui_cloner|Describe a reference layout|Two side panels, a central reactor and a bottom command bar. Layout plan ready for review.
+voice_control|Toggle spoken replies|@sound
+voice_id|Read a sample voice report|A recent speaker resembles an enrolled voice. This observation does not authorize an action.
+war_room|Debate the launch plan|Design wants polish. Engineering wants tests. Operations wants a small rollout. Decision: staged preview.
+whatsapp|Try a local conversation|@phone
+workspace_director|Open your Orbit workspace|@desktop
+workspace_map|Map the sample project|Orbit → Notes, Briefing, Prototype. Most recently edited: Notes.
+zero_ai_lessons|Inspect a teach-and-repeat lesson|Saved example: find the Notes control, open it and focus the editor. Replay uses matched controls.
+`)
+group('Action',`
+background_tasks|Prepare a report in steps|@mission
+browser_control|Search the demo catalog in Chrome|@chrome
+code_helper|Explain a tiny Python expression|sum(range(4)) adds 0, 1, 2 and 3. The result is 6.
+computer_control|Open the desktop simulator|@desktop
+computer_settings|Preview a brightness adjustment|Sample display brightness: 45% → 65%. No hardware settings changed.
+desktop_control|Switch between demo apps|@desktop
+dev_agent|Plan a small code change|Example task: add dark mode. Review theme tokens, update the toggle and test both palettes.
+file_controller|Explore the virtual drive|@files
+file_processor|Turn notes into a brief|@mission
+flight_finder|Compare sample routes|Example only: nonstop 2h 15m vs one stop 4h 40m. No live schedules or bookings.
+game_updater|Inspect a sample update|Version 1.2 → 1.3. Free space check passed. Awaiting approval in the example.
+inspect_desktop|Inspect browser readiness|@health
+open_app|Open virtual Chrome|@chrome
+reminder|Preview a reminder|Sample reminder: rehearse the demo tomorrow at 10:00. No real notification scheduled.
+routines|Run a project workflow|@mission
+send_message|Write to a fictional contact|@phone
+shell_exec|Preview terminal output|Sample directory listing: Orbit, Notes, Briefings. No shell process is started.
+video_player|Inspect playback controls|Demo player: paused at 01:12 of 04:20. Resume point saved in the sample.
+weather_report|Read a sample forecast|Orbit City · 24°C · partly cloudy. Illustration only, no live weather data.
+web_search|Search local demo examples|@chrome
+window_control|Open and close virtual windows|@desktop
+youtube_video|Preview a chapter summary|Sample lecture: 00:00 Introduction · 02:10 Orbital motion · 05:40 Review questions.
+`)
+group('Skill',`
+backup-files|Preview a backup plan|Select three example files → create a dated archive → check its contents.
+calendar-prep|Prepare for a demo meeting|Orbit review: bring the prototype, list open questions and assign one note taker.
+code-lint|Check tabs and trailing spaces|@lint
+code-test-gen|Draft a test case|Example for add(a,b): assert add(2,3) == 5. Include zero and negative inputs next.
+compare-docs|Compare two lists of lines|@compare
+daily-digest|Build a morning summary|Two meetings today. One action due: share the rehearsal notes.
+data-analyze|Find the mean and range|@stats
+dependency-audit|Inspect a dependency inventory|Example inventory: three direct packages. One entry has no version constraint.
+email-draft|Prepare a follow-up|Hi team, thanks for reviewing Orbit. Please add any final comments before Friday.
+file-deduplicator|Preview duplicate detection|Two sample copies have matching content. Keep the original and review the other copy.
+file-organizer|Group sample files by extension|@sort
+knowledge-extract|Extract mentions and hashtags|@extract
+lecture-to-flashcards|Preview a lecture card|Topic: gravity. Question: What keeps a satellite in orbit? Answer: gravitational attraction.
+meeting-notes|Turn a discussion into action items|Decision: use the cyan theme. Next: compare dark backgrounds at the Friday review.
+pdf-summarize|Read a sample document digest|The demo report describes three launch phases: prepare, rehearse and publish.
+project-preflight-and-brief|Build a brief from your virtual notes|@mission
+search-and-index|Preview a search index|Three project notes indexed. “Orbit” matches the launch plan and meeting summary.
+security-scan|Review an example project checklist|Sample findings: check private settings and review file permissions before sharing.
+todo-from-notes|Extract numbered tasks from Notes|@mission
+topic-research|Preview a research plan|Topic: lunar phases. Compare observations, identify the illumination pattern and record sources.
+translate-doc|Translate a sample sentence|“Your project is ready.” → “आपका प्रोजेक्ट तैयार है।”
+web-summarize|Preview a page digest|Sample page: the upcoming release adds live editing, mobile controls and a guided tour.
+`)
+</script>
+<script>
+// Adapted from MediaPipe canonical_face_model.obj, Apache 2.0. See NOTICE.txt.
+const vertices=[[0.0,-3.4064,5.9795],[0.0,-1.1269,7.4756],[0.0,-2.089,6.0583],[-0.4639,0.9554,6.6336],[0.0,-0.4632,7.5866],[0.0,0.3657,7.2429],[0.0,2.4733,5.7886],[-4.2531,2.5776,3.2797],[0.0,4.019,5.2848],[0.0,4.886,5.3853],[0.0,8.2618,4.4815],[0.0,-3.7068,5.8649],[0.0,-3.9183,5.5694],[0.0,-3.9944,5.2195],[0.0,-4.5424,5.4048],[0.0,-4.7456,5.5295],[0.0,-5.0196,5.6014],[0.0,-5.3651,5.5354],[0.0,-6.1496,5.0714],[0.0,-1.5011,7.1122],[-0.4161,-1.4664,6.4477],[-7.088,5.4348,0.0996],[-2.6286,2.0359,3.8481],[-3.1984,1.9858,3.797],[-3.7752,2.0394,3.6462],[-4.4658,2.423,3.1552],[-2.1643,2.1899,3.8518],[-3.2082,3.2239,4.1158],[-2.6738,3.2053,4.0922],[-3.7452,3.1653,3.9724],[-4.161,3.0591,3.7196],[-5.062,1.9344,2.7761],[-2.2667,-7.4258,4.3898],[-4.4459,2.664,3.1734],[-7.2145,2.263,0.0732],[-5.7998,2.3495,2.2041],[-2.8449,-0.7209,4.4331],[-0.7115,-3.3294,5.877],[-0.606,-3.9246,5.4449],[-1.4316,-3.501,5.4962],[-1.9149,-3.8031,5.0289],[-1.131,-3.9739,5.1896],[-1.5635,-4.0828,4.8423],[-2.6501,-5.0036,4.1885],[-0.427,-1.0941,7.3605],[-0.4964,-0.4757,7.4404],[-5.2533,3.8816,3.3632],[-1.7187,0.9746,4.5584],[-1.6086,-0.9425,5.8142],[-1.6513,-0.6109,5.5813],[-4.7655,-0.7016,3.5346],[-0.4783,0.2958,7.101],[-3.735,4.5082,4.5505],[-4.5886,4.302,4.0485],[-6.2793,6.6154,1.4259],[-1.2209,4.1422,5.106],[-2.1935,3.1003,4.0006],[-3.1026,-4.353,4.0959],[-6.7197,-4.7886,-1.7454],[-1.1938,-1.3068,5.7377],[-0.7298,-1.5937,5.8332],[-2.4562,-4.3426,4.2839],[-2.2048,-4.3045,4.1625],[-4.9859,4.8025,3.752],[-1.5923,-1.2577,5.4569],[-2.6445,4.5247,4.9216],[-2.7603,5.101,5.016],[-3.524,8.006,3.7292],[-5.5998,5.7155,2.7243],[-3.0639,6.5661,4.53],[-5.721,4.2546,2.8309],[-6.3744,4.7856,1.5917],[-0.6727,-3.688,5.7378],[-1.2626,-3.7877,5.4178],[-1.7326,-3.9528,5.0006],[-1.0436,-1.465,5.6625],[-2.3212,-4.3291,4.2582],[-2.0568,-4.4777,4.5209],[-2.1531,-4.2763,4.0381],[-0.9469,-1.0352,6.5123],[-1.4691,-4.0364,4.6049],[-1.0243,-3.9899,4.9267],[-0.5334,-3.9932,5.1382],[-0.7697,-6.0954,4.9859],[-0.6996,-5.2919,5.4483],[-0.6697,-4.9498,5.5096],[-0.6309,-4.6951,5.4494],[-0.5832,-4.518,5.3399],[-1.5372,-4.4232,4.7455],[-1.6156,-4.4759,4.8136],[-1.7291,-4.6187,4.8545],[-1.8386,-4.8287,4.8237],[-2.3683,-3.1062,4.8681],[-7.5422,-1.0493,-2.4313],[0.0,-1.724,6.6014],[-1.8266,-4.3995,4.399],[-1.9296,-4.4118,4.4971],[-0.5974,-2.0137,5.8665],[-1.4056,-1.7142,5.2411],[-0.6624,-1.8193,5.8638],[-2.3423,0.5722,4.2943],[-3.3273,0.1049,4.1139],[-1.7262,-0.9192,5.2734],[-5.1332,7.4856,2.6604],[-4.5386,6.3199,3.6834],[-3.9866,5.1095,4.4663],[-2.1697,-5.4404,4.4559],[-1.3956,5.012,5.316],[-1.6195,6.5992,4.9211],[-1.8914,8.2364,4.275],[-4.1958,2.2352,3.3751],[-5.7333,1.4117,2.4317],[-1.8599,2.3558,3.8432],[-4.9886,3.0747,3.0839],[-1.3033,1.4165,4.8311],[-1.3058,-0.6728,6.416],[-6.4652,0.9371,1.6899],[-5.2587,0.9458,2.9743],[-4.4323,0.7221,3.5226],[-3.3007,0.8616,3.8728],[-2.4302,1.1315,4.039],[-1.8207,1.468,4.2241],[-0.5632,2.3077,5.5668],[-6.3381,-0.5293,1.8812],[-5.5877,3.2081,2.6878],[-0.2426,-1.4629,7.0715],[-1.6113,0.3393,4.8954],[-7.7431,2.365,-2.0052],[-1.3911,1.851,4.449],[-1.7858,-0.9783,4.8505],[-4.671,2.6645,3.0841],[-1.334,-0.2838,6.097],[-7.2709,-2.8909,-2.2525],[-1.8564,2.5852,3.7579],[-0.9234,0.0731,6.6719],[-5.0006,-6.1351,1.8925],[-5.0853,-7.1786,0.7147],[-7.1593,-0.8118,-0.072],[-5.8431,-5.248,0.9241],[-6.8473,3.6629,0.7247],[-2.4129,-8.2589,4.1192],[-0.1799,-1.6899,6.5733],[-2.1037,-0.1639,4.5661],[-6.4076,2.236,1.5608],[-3.6701,2.3602,3.6352],[-3.1772,2.2943,3.7757],[-2.1961,-4.5983,4.4798],[-6.2349,-1.9444,1.6635],[-1.2929,-9.2959,4.0941],[-3.2107,-8.5333,2.802],[-4.0689,-7.9931,1.9251],[0.0,6.5454,5.0273],[0.0,-9.4034,4.2645],[-2.724,2.3158,3.7772],[-2.2885,2.3989,3.6976],[-1.9983,2.4965,3.6891],[-6.13,3.3993,2.0385],[-2.2885,2.8865,3.775],[-2.724,2.9618,3.8718],[-3.1772,2.9641,3.877],[-3.6701,2.9277,3.7243],[-4.0184,2.8574,3.483],[-7.5558,4.1068,-0.9919],[-4.0184,2.4837,3.4409],[0.0,-2.5219,5.9323],[-1.7762,-2.6839,5.2131],[-1.2222,-1.1824,5.9525],[-0.7315,-2.5367,5.8153],[0.0,3.271,5.236],[-4.1353,-6.9966,2.672],[-3.3118,-7.6608,3.383],[-1.3137,-8.64,4.7025],[-5.9405,-6.2236,-0.6315],[-1.9983,2.7438,3.744],[-0.9014,1.237,5.7543],[0.0,-8.7652,4.8914],[-2.309,-8.9742,3.6091],[-6.9542,-2.4398,-0.1312],[-1.0988,-4.4588,5.1207],[-1.1811,-4.58,5.1896],[-1.2558,-4.7879,5.2371],[-1.3251,-5.1065,5.205],[-1.5464,-5.8194,4.7579],[-1.9538,-4.1839,4.4317],[-2.1178,-4.1371,4.5551],[-2.2853,-4.0512,4.5824],[-2.8502,-3.6657,4.485],[-5.2785,-2.2389,2.8612],[-0.9467,1.9076,5.1968],[-1.3142,3.1049,4.2314],[-1.78,2.86,3.8816],[-1.8451,-4.0989,4.2473],[-5.4362,-4.0305,2.1099],[-0.7664,3.1821,4.8615],[-1.9386,-6.6144,4.5211],[0.0,1.0594,6.7746],[-0.5166,1.5836,6.1484],[0.0,1.7284,6.3167],[-1.2468,0.2303,5.681],[0.0,-7.9422,5.1812],[0.0,-6.9915,5.1535],[-0.9978,-6.9309,4.9796],[-3.2888,-5.3825,3.7958],[-2.3116,-1.5662,4.5901],[-2.6803,-6.1116,4.0962],[-3.8329,-1.5373,4.1377],[-2.9619,-2.2742,4.4409],[-4.3869,-2.6833,3.6439],[-1.2173,-7.8345,4.9693],[-1.5424,-0.1368,5.201],[-3.8784,-6.0418,3.3111],[-3.084,-6.8098,3.8142],[-3.7473,-4.5035,3.7265],[-6.0941,-3.206,1.4735],[-4.589,-4.7287,2.9832],[-6.5832,-3.9413,0.0703],[-3.4926,-3.1958,4.1302],[-1.2555,0.8023,5.3076],[-1.1261,-0.9336,6.5388],[-1.4431,-1.1428,5.9051],[-0.923,-0.529,7.0034],[-1.7554,3.5291,4.3277],[-2.6326,3.7138,4.3646],[-3.3881,3.722,4.309],[-4.0758,3.6754,4.0761],[-4.6229,3.4747,3.6463],[-5.1718,2.5358,2.6709],[-7.2973,0.7632,-0.0488],[-4.7068,1.651,3.1095],[-4.0717,1.4768,3.4769],[-3.2698,1.4707,3.7319],[-2.5276,1.6173,3.8654],[-1.9709,1.8585,3.9618],[-1.5795,2.0979,4.085],[-7.6642,0.6731,-2.4359],[-1.397,-1.3401,5.6304],[-0.8848,0.6587,6.2332],[-0.7671,-0.968,7.0779],[-0.4602,-1.3341,6.7874],[-0.7486,-1.068,6.7983],[-1.2364,-1.5856,5.4805],[-0.3873,-1.41,6.9577],[-0.3199,-1.6079,6.5087],[-1.6396,2.5563,3.8637],[-1.2556,2.4671,4.2038],[-1.0314,2.3827,4.6158],[-4.2531,2.7723,3.3153],[-4.53,2.91,3.3397],[0.4639,0.9554,6.6336],[4.2531,2.5776,3.2797],[0.4161,-1.4664,6.4477],[7.088,5.4348,0.0996],[2.6286,2.0359,3.8481],[3.1984,1.9858,3.797],[3.7752,2.0394,3.6462],[4.4658,2.423,3.1552],[2.1643,2.1899,3.8518],[3.2082,3.2239,4.1158],[2.6738,3.2053,4.0922],[3.7452,3.1653,3.9724],[4.161,3.0591,3.7196],[5.062,1.9344,2.7761],[2.2667,-7.4258,4.3898],[4.4459,2.664,3.1734],[7.2145,2.263,0.0732],[5.7998,2.3495,2.2041],[2.8449,-0.7209,4.4331],[0.7115,-3.3294,5.877],[0.606,-3.9246,5.4449],[1.4316,-3.501,5.4962],[1.9149,-3.8031,5.0289],[1.131,-3.9739,5.1896],[1.5635,-4.0828,4.8423],[2.6501,-5.0036,4.1885],[0.427,-1.0941,7.3605],[0.4964,-0.4757,7.4404],[5.2533,3.8816,3.3632],[1.7187,0.9746,4.5584],[1.6086,-0.9425,5.8142],[1.6513,-0.6109,5.5813],[4.7655,-0.7016,3.5346],[0.4783,0.2958,7.101],[3.735,4.5082,4.5505],[4.5886,4.302,4.0485],[6.2793,6.6154,1.4259],[1.2209,4.1422,5.106],[2.1935,3.1003,4.0006],[3.1026,-4.353,4.0959],[6.7197,-4.7886,-1.7454],[1.1938,-1.3068,5.7377],[0.7298,-1.5937,5.8332],[2.4562,-4.3426,4.2839],[2.2048,-4.3045,4.1625],[4.9859,4.8025,3.752],[1.5923,-1.2577,5.4569],[2.6445,4.5247,4.9216],[2.7603,5.101,5.016],[3.524,8.006,3.7292],[5.5998,5.7155,2.7243],[3.0639,6.5661,4.53],[5.721,4.2546,2.8309],[6.3744,4.7856,1.5917],[0.6727,-3.688,5.7378],[1.2626,-3.7877,5.4178],[1.7326,-3.9528,5.0006],[1.0436,-1.465,5.6625],[2.3212,-4.3291,4.2582],[2.0568,-4.4777,4.5209],[2.1531,-4.2763,4.0381],[0.9469,-1.0352,6.5123],[1.4691,-4.0364,4.6049],[1.0243,-3.9899,4.9267],[0.5334,-3.9932,5.1382],[0.7697,-6.0954,4.9859],[0.6996,-5.2919,5.4483],[0.6697,-4.9498,5.5096],[0.6309,-4.6951,5.4494],[0.5832,-4.518,5.3399],[1.5372,-4.4232,4.7455],[1.6156,-4.4759,4.8136],[1.7291,-4.6187,4.8545],[1.8386,-4.8287,4.8237],[2.3683,-3.1062,4.8681],[7.5422,-1.0493,-2.4313],[1.8266,-4.3995,4.399],[1.9296,-4.4118,4.4971],[0.5974,-2.0137,5.8665],[1.4056,-1.7142,5.2411],[0.6624,-1.8193,5.8638],[2.3423,0.5722,4.2943],[3.3273,0.1049,4.1139],[1.7262,-0.9192,5.2734],[5.1332,7.4856,2.6604],[4.5386,6.3199,3.6834],[3.9866,5.1095,4.4663],[2.1697,-5.4404,4.4559],[1.3956,5.012,5.316],[1.6195,6.5992,4.9211],[1.8914,8.2364,4.275],[4.1958,2.2352,3.3751],[5.7333,1.4117,2.4317],[1.8599,2.3558,3.8432],[4.9886,3.0747,3.0839],[1.3033,1.4165,4.8311],[1.3058,-0.6728,6.416],[6.4652,0.9371,1.6899],[5.2587,0.9458,2.9743],[4.4323,0.7221,3.5226],[3.3007,0.8616,3.8728],[2.4302,1.1315,4.039],[1.8207,1.468,4.2241],[0.5632,2.3077,5.5668],[6.3381,-0.5293,1.8812],[5.5877,3.2081,2.6878],[0.2426,-1.4629,7.0715],[1.6113,0.3393,4.8954],[7.7431,2.365,-2.0052],[1.3911,1.851,4.449],[1.7858,-0.9783,4.8505],[4.671,2.6645,3.0841],[1.334,-0.2838,6.097],[7.2709,-2.8909,-2.2525],[1.8564,2.5852,3.7579],[0.9234,0.0731,6.6719],[5.0006,-6.1351,1.8925],[5.0853,-7.1786,0.7147],[7.1593,-0.8118,-0.072],[5.8431,-5.248,0.9241],[6.8473,3.6629,0.7247],[2.4129,-8.2589,4.1192],[0.1799,-1.6899,6.5733],[2.1037,-0.1639,4.5661],[6.4076,2.236,1.5608],[3.6701,2.3602,3.6352],[3.1772,2.2943,3.7757],[2.1961,-4.5983,4.4798],[6.2349,-1.9444,1.6635],[1.2929,-9.2959,4.0941],[3.2107,-8.5333,2.802],[4.0689,-7.9931,1.9251],[2.724,2.3158,3.7772],[2.2885,2.3989,3.6976],[1.9983,2.4965,3.6891],[6.13,3.3993,2.0385],[2.2885,2.8865,3.775],[2.724,2.9618,3.8718],[3.1772,2.9641,3.877],[3.6701,2.9277,3.7243],[4.0184,2.8574,3.483],[7.5558,4.1068,-0.9919],[4.0184,2.4837,3.4409],[1.7762,-2.6839,5.2131],[1.2222,-1.1824,5.9525],[0.7315,-2.5367,5.8153],[4.1353,-6.9966,2.672],[3.3118,-7.6608,3.383],[1.3137,-8.64,4.7025],[5.9405,-6.2236,-0.6315],[1.9983,2.7438,3.744],[0.9014,1.237,5.7543],[2.309,-8.9742,3.6091],[6.9542,-2.4398,-0.1312],[1.0988,-4.4588,5.1207],[1.1811,-4.58,5.1896],[1.2558,-4.7879,5.2371],[1.3251,-5.1065,5.205],[1.5464,-5.8194,4.7579],[1.9538,-4.1839,4.4317],[2.1178,-4.1371,4.5551],[2.2853,-4.0512,4.5824],[2.8502,-3.6657,4.485],[5.2785,-2.2389,2.8612],[0.9467,1.9076,5.1968],[1.3142,3.1049,4.2314],[1.78,2.86,3.8816],[1.8451,-4.0989,4.2473],[5.4362,-4.0305,2.1099],[0.7664,3.1821,4.8615],[1.9386,-6.6144,4.5211],[0.5166,1.5836,6.1484],[1.2468,0.2303,5.681],[0.9978,-6.9309,4.9796],[3.2888,-5.3825,3.7958],[2.3116,-1.5662,4.5901],[2.6803,-6.1116,4.0962],[3.8329,-1.5373,4.1377],[2.9619,-2.2742,4.4409],[4.3869,-2.6833,3.6439],[1.2173,-7.8345,4.9693],[1.5424,-0.1368,5.201],[3.8784,-6.0418,3.3111],[3.084,-6.8098,3.8142],[3.7473,-4.5035,3.7265],[6.0941,-3.206,1.4735],[4.589,-4.7287,2.9832],[6.5832,-3.9413,0.0703],[3.4926,-3.1958,4.1302],[1.2555,0.8023,5.3076],[1.1261,-0.9336,6.5388],[1.4431,-1.1428,5.9051],[0.923,-0.529,7.0034],[1.7554,3.5291,4.3277],[2.6326,3.7138,4.3646],[3.3881,3.722,4.309],[4.0758,3.6754,4.0761],[4.6229,3.4747,3.6463],[5.1718,2.5358,2.6709],[7.2973,0.7632,-0.0488],[4.7068,1.651,3.1095],[4.0717,1.4768,3.4769],[3.2698,1.4707,3.7319],[2.5276,1.6173,3.8654],[1.9709,1.8585,3.9618],[1.5795,2.0979,4.085],[7.6642,0.6731,-2.4359],[1.397,-1.3401,5.6304],[0.8848,0.6587,6.2332],[0.7671,-0.968,7.0779],[0.4602,-1.3341,6.7874],[0.7486,-1.068,6.7983],[1.2364,-1.5856,5.4805],[0.3873,-1.41,6.9577],[0.3199,-1.6079,6.5087],[1.6396,2.5563,3.8637],[1.2556,2.4671,4.2038],[1.0314,2.3827,4.6158],[4.2531,2.7723,3.3153],[4.53,2.91,3.3397]],edges=[[0,11],[0,37],[0,72],[0,164],[0,267],[0,302],[1,4],[1,19],[1,44],[1,45],[1,274],[1,275],[2,94],[2,97],[2,141],[2,164],[2,326],[2,370],[3,51],[3,195],[3,196],[3,197],[3,236],[4,5],[4,45],[4,275],[5,45],[5,51],[5,195],[5,275],[5,281],[6,122],[6,168],[6,196],[6,197],[6,351],[6,419],[7,25],[7,33],[7,110],[7,163],[7,246],[8,9],[8,55],[8,168],[8,193],[8,285],[8,417],[9,55],[9,107],[9,151],[9,285],[9,336],[10,108],[10,109],[10,151],[10,337],[10,338],[11,12],[11,72],[11,302],[12,13],[12,38],[12,72],[12,268],[12,302],[13,14],[13,38],[13,82],[13,87],[13,268],[13,312],[13,317],[14,15],[14,86],[14,87],[14,316],[14,317],[15,16],[15,85],[15,86],[15,315],[15,316],[16,17],[16,84],[16,85],[16,314],[16,315],[17,18],[17,84],[17,314],[18,83],[18,84],[18,200],[18,313],[18,314],[19,44],[19,94],[19,125],[19,274],[19,354],[20,60],[20,79],[20,99],[20,238],[20,242],[21,54],[21,71],[21,139],[21,162],[22,23],[22,26],[22,153],[22,154],[22,231],[22,232],[23,24],[23,144],[23,145],[23,153],[23,230],[23,231],[24,110],[24,144],[24,229],[24,230],[25,31],[25,33],[25,110],[25,130],[25,226],[25,228],[26,112],[26,154],[26,155],[26,232],[27,28],[27,29],[27,159],[27,223],[28,56],[28,158],[28,159],[28,222],[28,223],[29,30],[29,159],[29,160],[29,223],[29,224],[30,160],[30,161],[30,224],[30,225],[30,247],[31,35],[31,111],[31,117],[31,226],[31,228],[32,140],[32,170],[32,194],[32,201],[32,208],[32,211],[33,130],[33,246],[33,247],[34,116],[34,127],[34,139],[34,143],[34,162],[34,227],[35,111],[35,124],[35,143],[35,156],[35,226],[36,100],[36,101],[36,129],[36,142],[36,203],[36,205],[36,206],[37,39],[37,72],[37,164],[37,167],[38,41],[38,72],[38,73],[38,82],[39,40],[39,72],[39,73],[39,92],[39,165],[39,167],[40,73],[40,74],[40,92],[40,184],[40,185],[40,186],[41,42],[41,73],[41,74],[41,81],[41,82],[42,74],[42,80],[42,81],[42,183],[42,184],[43,57],[43,91],[43,106],[43,146],[43,202],[43,212],[44,45],[44,125],[44,220],[44,237],[44,241],[45,51],[45,134],[45,220],[46,53],[46,63],[46,70],[46,113],[46,124],[46,225],[47,100],[47,114],[47,120],[47,121],[47,126],[47,217],[48,49],[48,64],[48,102],[48,115],[48,131],[48,219],[49,102],[49,129],[49,131],[49,198],[49,209],[50,101],[50,117],[50,118],[50,123],[50,187],[50,205],[51,134],[51,195],[51,236],[52,53],[52,65],[52,66],[52,105],[52,222],[52,223],[52,224],[53,63],[53,105],[53,224],[53,225],[54,68],[54,71],[54,103],[55,65],[55,107],[55,193],[55,221],[55,222],[56,157],[56,158],[56,189],[56,190],[56,221],[56,222],[57,61],[57,146],[57,185],[57,186],[57,212],[58,132],[58,172],[58,177],[58,215],[59,75],[59,166],[59,219],[59,235],[60,75],[60,79],[60,99],[60,166],[61,76],[61,146],[61,185],[62,76],[62,77],[62,78],[62,95],[62,96],[62,183],[62,191],[63,68],[63,70],[63,104],[63,105],[64,98],[64,102],[64,129],[64,219],[64,235],[64,240],[65,66],[65,107],[65,222],[66,69],[66,105],[66,107],[66,108],[67,69],[67,103],[67,104],[67,109],[68,70],[68,71],[68,103],[68,104],[69,104],[69,105],[69,108],[69,109],[70,71],[70,124],[70,156],[71,139],[71,156],[72,73],[73,74],[74,184],[75,99],[75,166],[75,235],[75,240],[76,77],[76,146],[76,183],[76,184],[76,185],[77,90],[77,91],[77,96],[77,146],[78,95],[78,191],[79,166],[79,218],[79,238],[79,239],[80,81],[80,88],[80,95],[80,183],[80,191],[81,82],[81,88],[81,178],[82,87],[82,178],[83,84],[83,182],[83,200],[83,201],[84,85],[84,181],[84,182],[85,86],[85,180],[85,181],[86,87],[86,179],[86,180],[87,178],[87,179],[88,89],[88,95],[88,96],[88,178],[88,179],[89,90],[89,96],[89,179],[90,91],[90,96],[90,179],[90,180],[91,106],[91,146],[91,180],[91,181],[91,182],[92,165],[92,186],[92,206],[92,216],[93,132],[93,137],[93,177],[93,234],[94,125],[94,141],[94,354],[94,370],[95,96],[95,191],[97,98],[97,99],[97,141],[97,164],[97,167],[97,240],[97,242],[98,129],[98,165],[98,167],[98,203],[98,240],[99,240],[99,242],[100,101],[100,119],[100,120],[100,126],[100,142],[101,118],[101,119],[101,205],[102,129],[103,104],[104,105],[106,182],[106,202],[106,204],[107,108],[107,151],[108,109],[108,151],[110,144],[110,163],[110,228],[110,229],[111,116],[111,117],[111,143],[112,133],[112,155],[112,232],[112,233],[112,243],[113,124],[113,130],[113,225],[113,226],[113,247],[114,121],[114,128],[114,174],[114,188],[114,217],[114,245],[115,131],[115,218],[115,219],[115,220],[116,117],[116,123],[116,143],[116,227],[117,118],[117,123],[117,228],[118,119],[118,228],[118,229],[119,120],[119,229],[119,230],[120,121],[120,230],[120,231],[121,128],[121,231],[121,232],[122,168],[122,188],[122,193],[122,196],[122,245],[123,137],[123,147],[123,187],[123,227],[124,156],[124,226],[125,141],[125,241],[126,142],[126,198],[126,209],[126,217],[127,162],[127,227],[127,234],[128,232],[128,233],[128,244],[128,245],[129,142],[129,203],[129,209],[130,226],[130,247],[131,134],[131,198],[131,220],[132,177],[133,155],[133,173],[133,243],[134,198],[134,220],[134,236],[135,136],[135,138],[135,150],[135,169],[135,192],[135,210],[135,214],[136,138],[136,150],[136,172],[137,147],[137,177],[137,227],[137,234],[138,172],[138,192],[138,215],[139,143],[139,156],[139,162],[140,149],[140,170],[140,171],[140,176],[140,208],[141,241],[141,242],[142,209],[143,156],[144,145],[144,160],[144,161],[144,163],[145,153],[145,159],[145,160],[147,177],[147,187],[147,192],[147,213],[148,152],[148,171],[148,176],[149,150],[149,169],[149,170],[149,176],[150,169],[151,336],[151,337],[152,171],[152,175],[152,377],[152,396],[153,154],[153,158],[153,159],[154,155],[154,157],[154,158],[155,157],[155,173],[157,158],[157,173],[157,190],[158,159],[159,160],[160,161],[161,163],[161,246],[161,247],[163,246],[164,167],[164,267],[164,326],[164,393],[165,167],[165,203],[165,206],[166,218],[166,219],[168,193],[168,351],[168,417],[169,170],[169,210],[170,210],[170,211],[171,175],[171,176],[171,208],[172,215],[173,190],[173,243],[174,188],[174,196],[174,198],[174,217],[174,236],[175,199],[175,208],[175,396],[175,428],[177,213],[177,215],[178,179],[179,180],[180,181],[181,182],[182,194],[182,201],[182,204],[183,184],[183,191],[184,185],[185,186],[186,212],[186,216],[187,192],[187,205],[187,207],[188,196],[188,245],[189,190],[189,193],[189,221],[189,244],[189,245],[190,243],[190,244],[192,207],[192,213],[192,214],[192,215],[193,221],[193,245],[194,201],[194,204],[194,211],[195,197],[195,248],[195,281],[196,197],[196,236],[197,248],[197,419],[198,209],[198,217],[198,236],[199,200],[199,208],[199,428],[200,201],[200,208],[200,313],[200,421],[200,428],[201,208],[202,204],[202,210],[202,211],[202,212],[203,206],[204,211],[205,206],[205,207],[206,207],[206,216],[207,214],[207,216],[210,211],[210,212],[210,214],[212,214],[212,216],[213,215],[214,216],[218,219],[218,220],[218,237],[218,239],[219,235],[220,237],[221,222],[222,223],[223,224],[224,225],[225,247],[227,234],[228,229],[229,230],[230,231],[231,232],[232,233],[233,243],[233,244],[235,240],[237,239],[237,241],[238,239],[238,241],[238,242],[239,241],[241,242],[243,244],[244,245],[246,247],[248,281],[248,419],[248,456],[249,255],[249,263],[249,339],[249,390],[249,466],[250,290],[250,309],[250,328],[250,458],[250,462],[251,284],[251,301],[251,368],[251,389],[252,253],[252,256],[252,380],[252,381],[252,451],[252,452],[253,254],[253,373],[253,374],[253,380],[253,450],[253,451],[254,339],[254,373],[254,449],[254,450],[255,261],[255,263],[255,339],[255,359],[255,446],[255,448],[256,341],[256,381],[256,382],[256,452],[257,258],[257,259],[257,386],[257,443],[258,286],[258,385],[258,386],[258,442],[258,443],[259,260],[259,386],[259,387],[259,443],[259,444],[260,387],[260,388],[260,444],[260,445],[260,467],[261,265],[261,340],[261,346],[261,446],[261,448],[262,369],[262,395],[262,418],[262,421],[262,428],[262,431],[263,359],[263,466],[263,467],[264,345],[264,356],[264,368],[264,372],[264,389],[264,447],[265,340],[265,353],[265,372],[265,383],[265,446],[266,329],[266,330],[266,358],[266,371],[266,423],[266,425],[266,426],[267,269],[267,302],[267,393],[268,271],[268,302],[268,303],[268,312],[269,270],[269,302],[269,303],[269,322],[269,391],[269,393],[270,303],[270,304],[270,322],[270,408],[270,409],[270,410],[271,272],[271,303],[271,304],[271,311],[271,312],[272,304],[272,310],[272,311],[272,407],[272,408],[273,287],[273,321],[273,335],[273,375],[273,422],[273,432],[274,275],[274,354],[274,440],[274,457],[274,461],[275,281],[275,363],[275,440],[276,283],[276,293],[276,300],[276,342],[276,353],[276,445],[277,329],[277,343],[277,349],[277,350],[277,355],[277,437],[278,279],[278,294],[278,331],[278,344],[278,360],[278,439],[279,331],[279,358],[279,360],[279,420],[279,429],[280,330],[280,346],[280,347],[280,352],[280,411],[280,425],[281,363],[281,456],[282,283],[282,295],[282,296],[282,334],[282,442],[282,443],[282,444],[283,293],[283,334],[283,444],[283,445],[284,298],[284,301],[284,332],[285,295],[285,336],[285,417],[285,441],[285,442],[286,384],[286,385],[286,413],[286,414],[286,441],[286,442],[287,291],[287,375],[287,409],[287,410],[287,432],[288,361],[288,397],[288,401],[288,435],[289,305],[289,392],[289,439],[289,455],[290,305],[290,309],[290,328],[290,392],[291,306],[291,375],[291,409],[292,306],[292,307],[292,308],[292,324],[292,325],[292,407],[292,415],[293,298],[293,300],[293,333],[293,334],[294,327],[294,331],[294,358],[294,439],[294,455],[294,460],[295,296],[295,336],[295,442],[296,299],[296,334],[296,336],[296,337],[297,299],[297,332],[297,333],[297,338],[298,300],[298,301],[298,332],[298,333],[299,333],[299,334],[299,337],[299,338],[300,301],[300,353],[300,383],[301,368],[301,383],[302,303],[303,304],[304,408],[305,328],[305,392],[305,455],[305,460],[306,307],[306,375],[306,407],[306,408],[306,409],[307,320],[307,321],[307,325],[307,375],[308,324],[308,415],[309,392],[309,438],[309,458],[309,459],[310,311],[310,318],[310,324],[310,407],[310,415],[311,312],[311,318],[311,402],[312,317],[312,402],[313,314],[313,406],[313,421],[314,315],[314,405],[314,406],[315,316],[315,404],[315,405],[316,317],[316,403],[316,404],[317,402],[317,403],[318,319],[318,324],[318,325],[318,402],[318,403],[319,320],[319,325],[319,403],[320,321],[320,325],[320,403],[320,404],[321,335],[321,375],[321,404],[321,405],[321,406],[322,391],[322,410],[322,426],[322,436],[323,361],[323,366],[323,401],[323,454],[324,325],[324,415],[326,327],[326,328],[326,370],[326,393],[326,460],[326,462],[327,358],[327,391],[327,393],[327,423],[327,460],[328,460],[328,462],[329,330],[329,348],[329,349],[329,355],[329,371],[330,347],[330,348],[330,425],[331,358],[332,333],[333,334],[335,406],[335,422],[335,424],[336,337],[337,338],[339,373],[339,390],[339,448],[339,449],[340,345],[340,346],[340,372],[341,362],[341,382],[341,452],[341,453],[341,463],[342,353],[342,359],[342,445],[342,446],[342,467],[343,350],[343,357],[343,399],[343,412],[343,437],[343,465],[344,360],[344,438],[344,439],[344,440],[345,346],[345,352],[345,372],[345,447],[346,347],[346,352],[346,448],[347,348],[347,448],[347,449],[348,349],[348,449],[348,450],[349,350],[349,450],[349,451],[350,357],[350,451],[350,452],[351,412],[351,417],[351,419],[351,465],[352,366],[352,376],[352,411],[352,447],[353,383],[353,446],[354,370],[354,461],[355,371],[355,420],[355,429],[355,437],[356,389],[356,447],[356,454],[357,452],[357,453],[357,464],[357,465],[358,371],[358,423],[358,429],[359,446],[359,467],[360,363],[360,420],[360,440],[361,401],[362,382],[362,398],[362,463],[363,420],[363,440],[363,456],[364,365],[364,367],[364,379],[364,394],[364,416],[364,430],[364,434],[365,367],[365,379],[365,397],[366,376],[366,401],[366,447],[366,454],[367,397],[367,416],[367,435],[368,372],[368,383],[368,389],[369,378],[369,395],[369,396],[369,400],[369,428],[370,461],[370,462],[371,429],[372,383],[373,374],[373,387],[373,388],[373,390],[374,380],[374,386],[374,387],[376,401],[376,411],[376,416],[376,433],[377,396],[377,400],[378,379],[378,394],[378,395],[378,400],[379,394],[380,381],[380,385],[380,386],[381,382],[381,384],[381,385],[382,384],[382,398],[384,385],[384,398],[384,414],[385,386],[386,387],[387,388],[388,390],[388,466],[388,467],[390,466],[391,393],[391,423],[391,426],[392,438],[392,439],[394,395],[394,430],[395,430],[395,431],[396,400],[396,428],[397,435],[398,414],[398,463],[399,412],[399,419],[399,420],[399,437],[399,456],[401,433],[401,435],[402,403],[403,404],[404,405],[405,406],[406,418],[406,421],[406,424],[407,408],[407,415],[408,409],[409,410],[410,432],[410,436],[411,416],[411,425],[411,427],[412,419],[412,465],[413,414],[413,417],[413,441],[413,464],[413,465],[414,463],[414,464],[416,427],[416,433],[416,434],[416,435],[417,441],[417,465],[418,421],[418,424],[418,431],[419,456],[420,429],[420,437],[420,456],[421,428],[422,424],[422,430],[422,431],[422,432],[423,426],[424,431],[425,426],[425,427],[426,427],[426,436],[427,434],[427,436],[430,431],[430,432],[430,434],[432,434],[432,436],[433,435],[434,436],[438,439],[438,440],[438,457],[438,459],[439,455],[440,457],[441,442],[442,443],[443,444],[444,445],[445,467],[447,454],[448,449],[449,450],[450,451],[451,452],[452,453],[453,463],[453,464],[455,460],[457,459],[457,461],[458,459],[458,461],[458,462],[459,461],[461,462],[463,464],[464,465],[466,467]];
+</script>
+<script>
+// A procedural light field. Geometry is drawn once per frame in a fixed coordinate space.
+const core=document.querySelector('#core'), ctx=core.getContext('2d')
+const {sin,cos,PI}=Math, tau=PI*2
+const reduced=matchMedia('(prefers-reduced-motion: reduce)')
+let pulseUntil=0,hue=0
+function energize(ms=1600){pulseUntil=performance.now()+ms}
+function changeColor(){
+ hue=(hue+75)%360
+ core.parentElement.style.filter='hue-rotate('+hue+'deg)'
+ energize()
+}
+const dust=Array.from({length:1450},()=>[Math.random()*tau,110+Math.random()**1.4*310,Math.random()*2.5,Math.random()])
+function arc(r,a,b,color,w=1,dash=[]){
+ ctx.beginPath();ctx.setLineDash(dash);ctx.strokeStyle=color;ctx.lineWidth=w
+ ctx.arc(0,0,r,a,b);ctx.stroke();ctx.setLineDash([])
+}
+function glow(r,colors){
+ const g=ctx.createRadialGradient(0,0,0,0,0,r)
+ for(const [i,c] of colors)g.addColorStop(i,c)
+ ctx.fillStyle=g;ctx.fillRect(-r,-r,r*2,r*2)
+}
+function draw(t,energy){
+ ctx.setTransform(1,0,0,1,450,450)
+ ctx.clearRect(-450,-450,900,900);ctx.globalCompositeOperation='lighter'
+ glow(425,[[0,'#008fbd38'],[.26,'#00275b30'],[.48,'#004bd659'],[.59,'#009cb447'],[.72,'#0047a22c'],[1,'#003c9200']])
+ for(const [angle,r,s,k] of dust){
+   let a=angle+t*(k-.5)*.24,d=r+sin(t+angle)*10
+   ctx.fillStyle=k>.7?'#58faff8a':'#4186ff75'
+   ctx.fillRect(cos(a)*d,sin(a)*d,s,s)
+ }
+ arc(383,0,tau,'#4cdfff33',1,[2,9])
+ arc(351,0,tau,'#42bdda55')
+ arc(332,0,tau,'#0099df80',4,[1,6])
+ for(let i=0;i<120;i++){
+   let a=i*tau/120,x=cos(a),y=sin(a),r=i%5?359:370
+   ctx.strokeStyle=i%5?'#3adfff63':'#78ebffbb';ctx.lineWidth=i%5?1:2
+   ctx.beginPath();ctx.moveTo(352*x,352*y);ctx.lineTo(r*x,r*y);ctx.stroke()
+ }
+ for(let i=0;i<4;i++){
+   let a=PI/2*i+t*.12,b=PI/2*i-t*.17
+   arc(351,a,a+.33,'#45eaff',4);arc(318,b,b+1.16,'#00aaff99',2)
+   arc(312,b,b+.26,'#60faffaa',6,[3,4]);arc(383,b,b+.008,'#a9ffff',7)
+   arc(367,a+.76,a+1.36,'#2e89bb88',2)
+ }
+ ctx.save();ctx.scale(1+energy*.035,1+energy*.035)
+ // Overlapping offset filaments form the blue and cyan ribbons.
+ for(let j=0;j<114;j++){
+   let u=j/113,ph=u*tau,rot=t*.48+ph*.7
+   ctx.beginPath()
+   for(let k=0;k<=260;k++){
+     let a=k*tau/260
+     let r=214+26*sin(3*a+rot)+21*cos(2*a-t*.67+ph)+15*sin(5*a+t+u*3)+8*cos(8*a-rot)+12*sin(a*4+ph-t*.7)
+     r+=energy*14*sin(a*13+ph+t*4)
+     let x=cos(a)*r,y=sin(a)*r
+     if(k)ctx.lineTo(x,y);else ctx.moveTo(x,y)
+   }
+   ctx.closePath();ctx.lineWidth=j%9===0?2:1.1
+   ctx.strokeStyle=j%9===0?'#5cffffad':j<53?'#044fff55':'#06eaff50'
+   ctx.stroke()
+ }
+ for(let i=0;i<5300;i++){
+   let a=i*2.39996+t*.16,f=sin(i*48.581)
+   let r=215+36*sin(a*3-t+f)+20*sin(a*6+t*.34)+f*32+sin(i*91.41)*18
+   ctx.fillStyle=i%3?'#219fff99':'#93ffffbb';let w=i%5===0?2.4:1.45
+   ctx.fillRect(cos(a)*r,sin(a)*r,w,w)
+ }
+ ctx.restore()
+ arc(146,0,tau,'#2ea2ff77',2,[1,4]);arc(122,0,tau,'#40dfff55')
+ arc(127,t,t+1.1,'#92ffff9a',2);arc(127,t+PI,t+PI+1.1,'#92ffff9a',2)
+ glow(172,[[0,'#00ccff38'],[.7,'#0039ff15'],[1,'#005cff00']])
+}
+let last=-1000
+function frame(now){
+ requestAnimationFrame(frame)
+ if(document.hidden||now-last<(reduced.matches?1000:38)||document.querySelector('dialog').open)return
+ last=now
+ draw(reduced.matches?0:now/1000,!reduced.matches&&now<pulseUntil?.65+.35*sin(now*.018):0)
+}
+requestAnimationFrame(frame)
+
+// Rotate and project the MediaPipe wireframe locally. No webcam data is used.
+function drawFace(canvas){
+ const g=canvas.getContext('2d')
+ let request,lastTime=-100
+ function render(time){
+  if(!canvas.isConnected)return
+  if(!reduced.matches)request=requestAnimationFrame(render)
+  if(time-lastTime<40)return
+  lastTime=time
+  const yaw=sin(time*.0012)*.48,tilt=cos(time*.001)*.08
+  const points=vertices.map(([x,y,z])=>{
+   const ex=x*cos(yaw)+z*sin(yaw),ez=z*cos(yaw)-x*sin(yaw)
+   return [215+ex*19,198-(y*cos(tilt)-ez*sin(tilt))*19,ez]
+  })
+  g.clearRect(0,0,430,420)
+  for(let layer=0;layer<3;layer++){
+   g.beginPath()
+   for(const [i,j] of edges){
+    const [x,y,z]=points[i]
+    if((z>4?2:z>1?1:0)!==layer)continue
+    g.moveTo(x,y);g.lineTo(points[j][0],points[j][1])
+   }
+   g.strokeStyle=['#279dea50','#37b9ff99','#85fbffce'][layer];g.stroke()
+  }
+  g.fillStyle='#dafaff'
+  for(const [x,y,z] of points)if(z>2)g.fillRect(x-1.5,y-1.5,3,3)
+ }
+ render(0)
+ return ()=>cancelAnimationFrame(request)
+}
+</script>
+<script>
+'use strict'
+const $=s=>document.querySelector(s)
+const icons={
+ pulse:'M2 12h5l3-9 4 18 3-9h5',grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+ play:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M10 8l6 4-6 4z',
+ mute:'M11 4 5 9H2v6h3l6 5zM16 9l6 6m0-6-6 6',sound:'M11 4 5 9H2v6h3l6 5zM15 8q4 4 0 8M18 5q7 7 0 14',
+ full:'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
+ github:'M9 22v-4c-4 1-4-2-6-2m12 6v-4c0-1 0-2-1-2 4-.5 7-2 7-7 0-1.6-.6-3-2-4 .3-1 .3-2 0-3-1.5 0-3 1-4 1.5a12 12 0 0 0-6 0C8 3 6 2 5 2c-.3 1-.3 2 0 3-1.4 1-2 2.4-2 4 0 5 3 6.5 7 7-1 0-1 1-1 2',
+ bolt:'M14 2 3 14h8l-1 8 11-13h-8z',terminal:'M4 6l6 6-6 6m9 0h7',arrow:'M4 12h16m-6-6 6 6-6 6',left:'M20 12H4m6-6-6 6 6 6',
+ mic:'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 10v2a7 7 0 0 0 14 0v-2m-7 9v3',
+ send:'M3 3l19 9-19 9 3-9zm3 9h16',info:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 16v-5m0-4v.2',
+ close:'M6 6l12 12M6 18 18 6',up:'M6 18 18 6M6 6h12v12',
+ desktop:'M2 4h20v13H2zM8 21h8m-4-4v4',phone:'M6 2h12v20H6zM11 19h2',
+ scan:'M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5M8 9v2m8-2v2m-7 4q3 3 6 0',
+ mission:'M21 12a9 9 0 1 1-9-9m5 9a5 5 0 1 1-5-5m0 5 9-9m-4 0v4h4',
+ brain:'M12 5C11 1 5 2 6 6c-4 0-5 6-2 8-3 6 6 10 8 5 2 5 11 1 8-5 3-2 2-8-2-8 1-4-5-5-6-1v14M6 6l2 3m10-3-2 3M4 14l4-1m12 1-4-1',
+ note:'M5 2h10l4 4v16H5zM9 10h6m-6 4h6m-6 4h4',clock:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2'
+}
+const icon=k=>'<i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+icons[k]+'"/></svg></i>'
+document.querySelectorAll('[data-i]').forEach(i=>i.outerHTML=icon(i.dataset.i))
+const escapeHTML=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const button=(a,t,cls='secondary')=>`<button class="${cls}" data-act="${a}">${t}</button>`
+const lead=(tag,heading,text)=>`<div class="eyebrow">${tag}</div><h3>${heading}</h3><p>${text}</p>`
+const launches=[
+ ['desktop','Virtual desktop','#56deff'],['phone','Android mirror','#5de8b2'],['scan','Face lock','#b79aff'],['mission','Mission control','#ffbc71'],['brain','Memory graph','#ff8fbb']]
+$('#shortcuts').innerHTML=launches.map(([a,t,c])=>`<button data-act="${a}" style="--t:${c}">${icon(a)}${t}${icon('up')}</button>`).join('')
+const panel=$('#panel'),view=$('#view'),state=$('#state'),reply=$('#reply')
+const clock=()=>new Date().toTimeString().slice(0,8)
+function log(text){
+ let el=document.createElement('div');el.innerHTML='<time>'+clock()+'</time><span>'+escapeHTML(text)+'</span>';el.title=text
+ $('#logs').prepend(el);if($('#logs').children.length>4)$('#logs').lastChild.remove()
+}
+;['Core initialized','Memory loaded','Tools connected','Ready for input'].forEach(log)
+let historyData=Array.from({length:60},(_,i)=>12+Math.random()*17+(i%17<2?32:0))
+function refresh(){
+ $('#clock').textContent=clock()+' LOCAL'
+ const cpu=Math.round(10+Math.random()*22+(Math.random()<.12?33:0))
+ historyData.push(cpu);historyData.shift()
+ $('#cpu').textContent=cpu+'%';$('#ram').textContent=(6+cpu*.022).toFixed(1)+' / 16 GB'
+ $('#meter').innerHTML=Array.from({length:34},(_,i)=>'<span class="'+(i<13+cpu/14?'used':'')+'"></span>').join('')
+ const g=$('#graph').getContext('2d')
+ g.clearRect(0,0,430,86);g.beginPath()
+ historyData.forEach((v,i)=>g.lineTo(i*430/59,82-v*1.18))
+ g.strokeStyle='#45e4ff';g.lineWidth=2.5;g.stroke();g.lineTo(430,86);g.lineTo(0,86)
+ let grad=g.createLinearGradient(0,12,0,86);grad.addColorStop(0,'#00dfff66');grad.addColorStop(1,'#00ccff00');g.fillStyle=grad;g.fill()
+ updateTimer()
+}
+let speaking=false,recognition=null,resetState
+function say(text,mode='AURA READY'){
+ energize();reply.textContent=text;reply.classList.toggle('long',text.length>32);state.textContent=mode;log(text)
+ clearTimeout(resetState);resetState=setTimeout(()=>{if(!recognition)state.textContent='AURA READY'},3500)
+ if(speaking&&'speechSynthesis'in window){
+  speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang='en-IN';u.rate=1.03;speechSynthesis.speak(u)
+ }
+}
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition
+function listen(){
+ closePanel()
+ if(recognition){recognition.abort();return}
+ if(!SR){say('Voice input is unavailable here. Try typing a command.');return}
+ window.speechSynthesis?.cancel()
+ const r=new SR();recognition=r;r.lang='en-IN';r.interimResults=true
+ let done=false
+ r.onresult=e=>{
+  const item=e.results[0];$('#input').value=item[0].transcript
+  if(item.isFinal){done=true;run(item[0].transcript);$('#input').value=''}
+ }
+ r.onerror=()=>{done=true;say('Microphone stopped. You can type instead.')}
+ r.onend=()=>{recognition=null;$('.mic').classList.remove('listening');if(!done)say('Ready when you are.')}
+ try{r.start();state.textContent='LISTENING';$('.mic').classList.add('listening');energize(5000)}
+ catch{recognition=null;say('Voice unavailable. Use the keyboard.')}
+}
+let tour=-1,returnTo='',filter='',tab='All',cancelView=()=>{}
+const stops=['pilot','phone','scan','mission','brain','quiz']
+function show(title,html){
+ cancelView();cancelView=()=>{}
+ $('#title').textContent=title;view.innerHTML=html;view.scrollTop=0
+ $('#back').hidden=!returnTo||tour>=0
+ $('#tourbar').innerHTML=tour<0?'':button('end','Exit tour')+'<span>'+(tour+1)+' / '+stops.length+'</span>'+button('next',tour===stops.length-1?'Finish tour':'Next stop '+icon('arrow'),'primary')
+ if(!panel.open)panel.showModal();else panel.focus()
+ log(title);energize()
+}
+function cleanup(){cancelView();cancelView=()=>{};returnTo='';tour=-1;energize()}
+function closePanel(){if(panel.open)panel.close();cleanup()}
+panel.oncancel=e=>{e.preventDefault();closePanel()}
+panel.onclick=e=>{if(e.target===panel&&e.target.closest('dialog')&&e.clientX<panel.getBoundingClientRect().left)closePanel()}
+const actions={
+ home(){closePanel();say('How can I help you?')},close:closePanel,back(){const prev=returnTo;returnTo='';act(prev)},core(){changeColor();say('Core color shifted.')},
+ sound(){
+  if(!window.speechSynthesis)return say('Speech playback is unavailable here.')
+  speaking=!speaking;const b=$('[data-act=sound]');b.innerHTML=icon(speaking?'sound':'mute');b.title=(speaking?'Mute':'Enable')+' spoken replies';b.setAttribute('aria-label',b.title)
+  if(!speaking)speechSynthesis.cancel();say(speaking?'Voice output enabled.':'Voice muted.')
+ },
+ async full(){try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch{say('Fullscreen is unavailable in this browser.')} },
+ mic(){if(recognition)return listen();show('Voice input',lead('OPTIONAL · MICROPHONE','Give Aura one command','Your browser may send audio to its speech recognition service. Aura uses the transcript for a single command. Avoid sensitive information.')+button('listen','Start listening','primary'))},listen,
+ about(){show('About this demo',lead('AURA OS / WEB EDITION','Your browser is the sandbox.','This is a command-based preview. No hosted language model or connection to a real PC, phone, account or camera is involved. Device readings, messages, face scans and desktop actions are simulations.')+'<p>Notes, memory and timers live in this tab until reload. The optional microphone uses browser speech recognition, which may process audio online. The sound button enables browser speech synthesis.</p><p>Built by Ayush Viradiya. Aura OS adapts Mark-LVII / MARK 56 by FatihMakes. CC BY-NC 4.0. Face geometry adapted from MediaPipe (Apache 2.0).</p>'+button('reset','Reset demo session'))},
+ reset(){location.reload()},tour(){tour=0;act(stops[0])},next(){if(++tour===stops.length)actions.end();else act(stops[tour])},end(){closePanel();say('Explore any feature in the playground.')},
+ library(){returnTo='';show('Feature playground',lead('68 PLUGINS   /   22 ACTIONS   /   22 SKILL PACKS','Choose a capability','Try an interactive tool or step through a scripted example. All examples stay inside this demo.')+'<input type="search" id="find" placeholder="Search tools, skills and actions" aria-label="Search features"><div class="tabs"></div><div id="matches" class="cards"></div>')
+ $('#find').value=filter;$('#find').oninput=e=>{filter=e.target.value;list()};list()
+ }
+}
+function list(){
+ $('.tabs').innerHTML=['All','Plugin','Action','Skill'].map(t=>button('tab:'+t,t==='All'?t:t+'s',t===tab?'selected':'')).join('')
+ $('#matches').innerHTML=catalog.map(([k,name,example,tool],i)=> (tab==='All'||tab===k)&&(name+' '+example).toLowerCase().includes(filter.toLowerCase().replace(/[_-]/g,' '))?
+ `<button data-act="feature:${i}"><span class="tag">${k} · ${tool?'TRY':'SCENARIO'}</span><b>${name}</b><span>${example.split('|')[0]}</span></button>`:'').join('')||'<p>No matching tools. Try “voice” or select All.</p>'
+}
+function feature(i){
+ const [k,name,example,tool]=catalog[i];returnTo='library'
+ if(tool){if(tool==='sound'||tool==='core')closePanel();return act(tool)}
+ const [question,answer]=example.split('|')
+ show(name,lead(k.toUpperCase()+' / SCRIPTED EXAMPLE',question,'Run this example to see a sample result. No device or service is connected.')+'<div id="sample">'+button('simulate','Run example','primary')+'</div>')
+ actions.simulate=()=>{$('#sample').innerHTML='<div class="output">'+escapeHTML(answer)+'</div>'+button('back','More examples');log(name+' simulated')}
+}
+function act(a){
+ if(a.startsWith('tab:')){tab=a.slice(4);list();return}
+ if(a.startsWith('feature:'))return feature(Number(a.slice(8)))
+ if(Object.hasOwn(actions,a))actions[a]()
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-act],[data-q]');if(!b)return
+ if(b.dataset.q)run(b.dataset.q);else act(b.dataset.act)
+})
+document.addEventListener('keydown',e=>{if(e.key==='/'&&!panel.open&&e.target!==$('#input')){e.preventDefault();$('#input').focus()}})
+$('#command').onsubmit=e=>{e.preventDefault();run($('#input').value);$('#input').value=''}
+
+
+// Virtual devices share only in-memory demo state.
+let note='Orbit launch checklist\n\n1. Review the prototype\n2. Prepare the briefing\n3. Rehearse the demo',messages=['Welcome back. Your Orbit checklist is ready.'],remembered=['Orbit launch','Design review','Friday'],timerEnd=0,remaining=1500,missionStep=0,missionRunning=false
+function desktop(app=''){
+ const tabs=[['chrome','Chrome','grid'],['draft','Notes','note'],['files','Files','desktop']]
+ const bar=tabs.map(([a,t,i])=>button(a,icon(i)+t,a===app?'selected':'')).join('')
+ const pages={
+  chrome:'<form class="field" id="search"><input placeholder="Search the demo web" aria-label="Search demo"><button class="primary">Search</button></form><div id="results"><p>Try a local result</p>'+button('quiz','Study hub')+' '+button('brain','Orbit project')+'</div>',
+  draft:'<textarea id="draft" rows="7" aria-label="Live draft"></textarea><div class="row"><span id="count"></span>'+button('download','Export .txt')+'</div>',
+  files:'<div class="actions">'+button('draft',icon('note')+' Orbit notes.txt')+button('brief',icon('note')+' Mission brief.txt')+'</div>'
+ }
+ show('Virtual desktop',lead('SIMULATED WINDOWS SESSION','Orbit workspace','Open an app below. Notes are editable and stay in this tab.')+(app?'':'<div class="actions">'+button('pilot',icon('play')+' Run Desktop Pilot','primary')+'</div>')+'<div class="desktop">'+(app?'<div class="window"><div class="row"><b>'+tabs.find(x=>x[0]===app)[1]+'</b>'+button('desktop',icon('close'),'winclose')+'</div>'+pages[app]+'</div>':'<div class="wall"><img src="mark.svg" width="72" alt=""><div>ORBIT</div></div>')+'<div class="tabs">'+bar+'</div></div>')
+ if(app==='draft'){
+  const d=$('#draft');d.value=note;d.oninput=()=>{note=d.value;$('#count').textContent=note.length+' characters · in tab'};d.oninput()
+ }
+ if(app==='chrome')$('#search').onsubmit=e=>{
+  e.preventDefault();const q=e.target.elements[0].value.toLowerCase().trim()
+  const hits=catalog.map(([k,n,t],i)=>(n+' '+t).toLowerCase().includes(q)?button('feature:'+i,n):'').filter(Boolean).slice(0,5)
+  $('#results').innerHTML='<p>Local demo results</p>'+(hits.join(' ')||'No results. Try “screen” or “voice”.')
+ }
+}
+function exportNote(){
+ const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([note],{type:'text/plain'}));link.download='Aura-notes.txt';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),2000)
+}
+function phone(){
+ show('Android mirror',lead('SIMULATED PHONE','Send a message to the demo phone','The conversation is local. Nothing is delivered to a contact.')+
+ '<div class="phone"><div class="row">'+clock().slice(0,5)+'<span>◉　▰</span></div><h2>'+icon('phone')+' Orbit team</h2><div id="messages"></div><form class="field" id="chat"><input aria-label="Message" placeholder="Type a message" maxlength="180" required><button aria-label="Send">'+icon('send')+'</button></form></div>')
+ function paint(){const m=$('#messages');m.innerHTML=messages.map(t=>'<div>'+escapeHTML(t)+'</div>').join('');m.scrollTop=m.scrollHeight}
+ paint();$('#chat').onsubmit=e=>{e.preventDefault();let field=e.target.elements[0];if(!field.value.trim())return;messages.push(field.value,'Received in the simulator ✓');field.value='';paint();log('Demo message sent')}
+}
+let endFace=()=>{}
+function scan(){
+ show('Face lock',lead('SIMULATED SCAN · NO CAMERA','Choose a visitor','Compare how a sample owner match and an unknown visitor change the lock screen.')+
+ '<div class="scanner"><div><canvas id="face" width="430" height="420"></canvas></div><strong id="result">Awaiting a sample</strong></div><div class="actions">'+button('owner','Owner sample','primary')+button('guest','Guest sample')+'</div>')
+ endFace=drawFace($('#face'));cancelView=endFace
+}
+function identify(ok){
+ if(cancelView!==endFace){cancelView();endFace=drawFace($('#face'))}const el=$('.scanner');el.className='scanner scanning';$('#result').textContent='Matching sample…'
+ const id=setTimeout(()=>{el.className='scanner '+(ok?'good':'bad');$('#result').textContent=ok?'Owner matched · demo unlocked':'Unknown visitor · demo stays locked';log($('#result').textContent)},1250)
+ cancelView=()=>{clearTimeout(id);endFace()}
+}
+const stages=['Read the Orbit notes','Extract checklist items','Build a briefing']
+let missionJob,source='',brief=''
+function mission(){
+ show('Mission control',lead('IN-BROWSER WORKFLOW','Prepare a project briefing','Run a three-step mission on your virtual notes. Pause between steps or edit the source before starting.')+'<div id="steps"></div><div class="actions" id="missionButtons"></div><div id="brief"></div>')
+ paintMission()
+}
+function paintMission(){
+ if(!$('#steps'))return
+ $('#steps').innerHTML=stages.map((s,i)=>'<div class="step '+(i<missionStep?'done':'')+'">'+(i<missionStep?'✓':i+1)+'　'+s+(i===missionStep&&missionRunning?' …':'')+'</div>').join('')
+ $('#missionButtons').innerHTML=(missionStep===3?button('restart','New mission'):button('toggleMission',missionRunning?'Pause':missionStep?'Resume':'Run mission','primary'))+button('draft','Edit notes')
+ $('#brief').innerHTML=brief?'<div class="output">'+escapeHTML(brief)+'</div>':''
+}
+function toggleMission(){
+ if(missionRunning){clearInterval(missionJob);missionRunning=false;paintMission();return}
+ if(!missionStep)source=note
+ missionRunning=true;paintMission()
+ missionJob=setInterval(()=>{
+  log(stages[missionStep]);missionStep++
+  if(missionStep===3){
+   clearInterval(missionJob);missionRunning=false
+   const lines=source.split('\n').map(l=>l.trim()).filter(Boolean)
+   const items=lines.filter(l=>/^([-*]|\d+[.)])/.test(l))
+   brief=(lines[0]||'Untitled')+'\n'+items.length+' checklist items\n'+(items.length?items.join('\n'):lines.slice(1).join('\n')||'Add a numbered list to your notes.')
+   say('Your briefing is ready in Mission Control.')
+  }
+  paintMission()
+ },1300)
+}
+function memory(){
+ show('Memory graph',lead('SESSION MEMORY','Connect a thought','Add a short fact or ask “What do you remember?” on the console. Reloading clears the session.')+'<div class="network"><img src="mark.svg" width="46" alt="Aura">'+remembered.slice(-4).map(t=>'<span>'+escapeHTML(t)+'</span>').join('')+'</div><form id="save" class="field"><input required maxlength="40" aria-label="Fact" placeholder="Remember a detail"><button class="primary">Add</button></form><div class="output">'+escapeHTML(remembered.join('  ·  '))+'</div>'+button('forget','Clear memory'))
+ $('#save').onsubmit=e=>{e.preventDefault();const t=e.target.elements[0].value.trim();if(t){remembered.push(t);memory()}}
+}
+const questions=[
+ ['Which planet has the shortest day?',['Earth','Jupiter','Venus'],1,'Jupiter rotates in about ten hours.'],
+ ['Which language runs this demo in your browser?',['Python','Rust','JavaScript'],2,'The desktop app uses Python. This web demo uses JavaScript.'],
+ ['What does CPU stand for?',['Central processing unit','Control program utility','Core power unit'],0,'The CPU executes program instructions.']]
+let qi=0,score=0
+function quiz(){
+ const [q,options,correct,why]=questions[qi]
+ show('Study coach',lead('QUESTION '+(qi+1)+' / 3',q,'Choose one answer.')+'<div class="choices">'+options.map((o,i)=>button('pick'+i,o)).join('')+'</div><div id="grade"></div>')
+ options.forEach((_,i)=>actions['pick'+i]=()=>{
+  if(i===correct)score++
+  document.querySelectorAll('.choices button').forEach((b,j)=>{b.disabled=true;if(j===correct)b.classList.add('good');else if(j===i)b.classList.add('bad')})
+  $('#grade').innerHTML='<p>'+(i===correct?'Correct! ':'Answer: '+options[correct]+'. ')+why+'</p>'+button('advance',qi===2?'See score':'Next question','primary')
+ })
+}
+function timer(){
+ show('Focus timer',lead('LOCAL TIMER','One task at a time','Keep this tab open. The timer keeps counting while you explore.')+'<div class="digits"></div><div class="actions">'+button('toggleTimer',timerEnd?'Pause':'Start','primary')+button('short','1 minute')+button('long','25 minutes')+'</div>')
+ updateTimer()
+}
+function updateTimer(){
+ if(timerEnd){
+  remaining=Math.max(0,Math.ceil((timerEnd-Date.now())/1000))
+  if(!remaining){timerEnd=0;say('Focus session complete.');if($('.digits'))timer()}
+ }
+ const label=[Math.floor(remaining/60),remaining%60].map(v=>String(v).padStart(2,'0')).join(':')
+ if($('.digits'))$('.digits').textContent=label
+ if(!recognition&&!panel.open&&timerEnd)state.textContent='FOCUS · '+label
+}
+function setTimer(n,start=false){remaining=n;timerEnd=start?Date.now()+n*1000:0;state.textContent='AURA READY';timer()}
+Object.assign(actions,{
+ desktop:()=>desktop(),draft:()=>desktop('draft'),chrome:()=>desktop('chrome'),files:()=>desktop('files'),download:exportNote,
+ phone,scan,owner:()=>identify(true),guest:()=>identify(false),mission,brief:mission,toggleMission,
+ restart(){brief='';missionStep=0;paintMission()},brain:memory,forget(){remembered=[];memory()},
+ quiz(){qi=score=0;quiz()},advance(){if(++qi<3)quiz();else show('Study coach',lead('QUIZ COMPLETE',score+' out of 3','You finished the practice round.')+button('quiz','Try again','primary'))},
+ timer,short:()=>setTimer(60),long:()=>setTimer(1500),toggleTimer:()=>setTimer(remaining||1500,!timerEnd),
+ health(){show('System diagnostics',lead('BROWSER CAPABILITIES','Readiness check','These checks describe this browser. CPU and memory graphs on the console use sample data.')+[['Voice input API',!!SR],['Speech synthesis','speechSynthesis'in window],['Fullscreen',document.fullscreenEnabled],['Built-in examples',catalog.length]].map(([n,v])=>'<div class="step row">'+n+'<b>'+(typeof v==='number'?v:v?'Available':'Unavailable')+'</b></div>').join(''))}
+})
+function run(raw){
+ const text=raw.trim().replace(/^(hey )?(aura|jarvis)[ ,]+/i,'').replace(/[?.!]+$/,'')
+ const q=text.toLowerCase();if(!q)return
+ if(/^remember /.test(q)){remembered.push(text.slice(9,89));say('Saved for this session.');return}
+ if(/^write /.test(q)){note=text.slice(6);act('draft');return}
+ if(/^(hi|hey|hello|namaste|kaise ho|hii)$/.test(q)){say('Hi! Try “Open Chrome” or “Quiz me”.');return}
+ if(/who (are you|made you)|your name/.test(q)){say('I’m Aura, Ayush Viradiya’s desktop assistant demo.');return}
+ if(/what time|current time/.test(q)){say('It’s '+clock()+' on your device.');return}
+ if(/focus|timer/.test(q)){
+  const m=q.match(/(\d+)\s*(s(ec(ond)?s?)?|m(in(ute)?s?)?)\b/)
+  setTimer(m?Math.min(5999,Math.max(1,+m[1]*(m[2][0]==='m'?60:1))):1500,/start|begin/.test(q));return
+ }
+ if(/open (github|git hub)/.test(q)){
+  const names=[...text.matchAll(/['‘“"]([^’”'"]+)[’”'"]/g)].map(m=>m[1])
+  show('Live Operator',lead('READ-ONLY · NAME REVIEW','Project preview','The last quoted name wins. No repository will be created.')+'<div class="output">'+(names.length?names.map((n,i)=>i===names.length-1?'<b class="done">'+escapeHTML(n)+'</b>':'<del>'+escapeHTML(n)+'</del>').join(''): 'Try: Open GitHub, call it “Orbit”, no “Orbit Studio”')+'</div>');return
+ }
+ const exact=catalog.findIndex(([,name])=>name.toLowerCase()===q)
+ if(exact>=0)return feature(exact)
+ const routes=[
+ [/pilot|automate/,'pilot'],
+ [/what can|help|skills|playground|features/,'library'],[/tour|show me around/,'tour'],[/health|diagnostic|readiness|system status/,'health'],
+ [/quiz|study|flashcard/,'quiz'],[/chrome|browser|internet/,'chrome'],[/file/,'files'],[/notes?|draft|notepad/,'draft'],[/phone|android|message|whatsapp/,'phone'],
+ [/desktop|windows|computer/,'desktop'],[/scan|face|security|lock|kaun hai/,'scan'],[/memory|remember|recall|yaad/,'brain'],
+ [/mission|brief|project/,'mission'],[/theme|color|colour/,'core'],[/privacy/,'about'],[/voice|sound/,'sound']]
+ const route=routes.find(([r])=>r.test(q))
+ if(route)return act(route[1])
+ const id=catalog.findIndex(([,name])=>q.includes(name.toLowerCase()))
+ if(id>=0)return feature(id)
+ say('Try “Open desktop”, “Remember Friday” or “Show skills”.','COMMAND NOT FOUND')
+}
+refresh();setInterval(refresh,1300)
+
+
+// A visible cursor replays a deterministic routine only inside the simulated desktop.
+actions.pilot=()=>{
+ show('Desktop Pilot',lead('GUIDED AUTOMATION · SIMULATION','Find a study tool','Watch the pointer open Chrome, type a query and select a result in the virtual desktop.')+
+ '<div class="desktop autopilot"><div class="window"><div class="eyebrow">ORBIT DESKTOP</div><div id="autoPage"></div></div><div class="tabs"><span id="autoChrome">◉ Chrome</span>　 Notes　 Files</div><div id="pointer">➤</div></div><div id="stepLog" class="output" aria-live="polite">Locating Chrome…</div><div class="actions">'+button('desktop','Take control')+button('pilot','Replay')+'</div>')
+ const stage=$('.autopilot'),pointer=$('#pointer'),page=$('#autoPage'),status=$('#stepLog')
+ function move(target){
+  const a=stage.getBoundingClientRect(),b=$(target).getBoundingClientRect()
+  pointer.style.left=b.left-a.left+b.width*.55+'px';pointer.style.top=b.top-a.top+b.height*.6+'px'
+ }
+ const jobs=[]
+ function at(ms,fn){jobs.push(setTimeout(fn,ms))}
+ cancelView=()=>jobs.forEach(clearTimeout)
+ at(250,()=>move('#autoChrome'))
+ at(1100,()=>{page.innerHTML='<p>Virtual Chrome</p><div id="query" class="field">Search tools…</div>';status.textContent='Chrome open. Locating search…';move('#query')})
+ at(1950,()=>{status.textContent='Typing into the search field…';$('#query').textContent=''})
+ ;[...'study coach'].forEach((c,i)=>at(2100+i*90,()=>$('#query').textContent+=c))
+ at(3250,()=>{page.innerHTML+='<div class="output" id="autoResult">Study Coach · Start quiz</div>';status.textContent='Found one match. Selecting Study Coach…';move('#autoResult')})
+ at(4300,()=>{page.innerHTML='<h3>Study Coach</h3>'+button('quiz','Start quiz','primary');status.textContent='✓ Verified: Study Coach is open. Your turn.';pointer.hidden=true;log('Pilot routine complete')})
+}
+actions.packs=()=>{filter='';tab='Skill';actions.library()}
+
+
+// Small browser-native labs for tasks that do not require a desktop or model.
+const labs={
+ clean:['Smart clipboard','Clean pasted text','  Orbit    review     Friday  ',s=>s.trim().replace(/\s+/g,' ')],
+ stats:['Data analysis','Enter numbers separated by spaces or commas','8, 15, 4, 16, 23, 42',s=>{
+  const values=s.trim().split(/[,\s]+/).map(Number)
+  if(!s.trim()||!values.every(Number.isFinite))return 'Please enter only numbers.'
+  const sum=values.reduce((a,b)=>a+b,0)
+  return 'Count: '+values.length+'\nMean: '+(sum/values.length).toFixed(2)+'\nMin: '+Math.min(...values)+'\nMax: '+Math.max(...values)
+ }],
+ live:['Live Operator','Correct a quoted name','Call it “Orbit”, no, “Orbit Studio”',s=>{
+  const names=[...s.matchAll(/["“‘']([^"”’']+)["”’']/g)].map(m=>m[1])
+  return names.length?'Revisions: '+names.join(' → ')+'\nFinal name: '+names.at(-1)+'\nRead-only preview.':'Put the names in quotation marks.'
+ }],
+ sort:['File organizer','Group filenames by extension','orbit.md\nlaunch.png\nnotes.md\nslides.pdf',s=>{
+  const groups=new Map()
+  for(const file of s.split('\n').map(x=>x.trim()).filter(Boolean)){
+   const ext=file.includes('.')?file.split('.').at(-1).toUpperCase():'Other'
+   if(!groups.has(ext))groups.set(ext,[])
+   groups.get(ext).push(file)
+  }
+  return [...groups].map(([k,v])=>k+' → '+v.join(', ')).join('\n')
+ }],
+ compare:['Compare docs','Separate the two versions with a blank line','Orbit review\nTuesday\n\nOrbit review\nFriday',s=>{
+  const [a,b]=s.trim().split(/\n\s*\n/)
+  if(!b)return 'Insert a blank line between versions.'
+  const old=a.split('\n'),next=b.split('\n')
+  return [...old.filter(t=>!next.includes(t)).map(t=>'− '+t),...next.filter(t=>!old.includes(t)).map(t=>'+ '+t)].join('\n')||'Same lines in both versions.'
+ }],
+ lint:['Code lint','Check indentation and trailing spaces','def greet():\n\tprint("Hello")  ',s=>s.split('\n').map((line,i)=>[line.includes('\t')?'Tab found':'',/ +$/.test(line)?'Trailing spaces':''].filter(Boolean).map(t=>'Line '+(i+1)+' · '+t).join('\n')).filter(Boolean).join('\n')||'No tabs or trailing spaces.'],
+ extract:['Knowledge extraction','Extract hashtags and mentions','Meet @OrbitTeam on Friday. #launch #demo',s=>[...new Set(s.match(/[@#][\p{L}0-9_]+/gu)||[])].join(' · ')||'Add a hashtag or mention.']
+}
+for(const [id,[name,question,initial,compute]] of Object.entries(labs)){
+ actions[id]=()=>{
+  show(name,lead('IN-BROWSER TOOL',question,'Edit the example to update the result. Use sample data only.')+'<textarea id="sourceText" rows="5" maxlength="3000" aria-label="Example input"></textarea><div class="output" id="computed" aria-live="polite"></div>')
+  const field=$('#sourceText');field.value=initial;field.oninput=()=>$('#computed').textContent=compute(field.value)||'Enter a sample above.';field.oninput()
+ }
+}
+actions.rewind=()=>{
+ show('Laptop Rewind',lead('WEB SESSION ONLY','Recent demo activity','A timeline of your last four console events. No access to desktop activity.')+'<div class="output" id="recent"></div>')
+ $('#recent').textContent=[...$('#logs').children].map(row=>row.firstChild.textContent+'   '+row.lastChild.textContent).join('\n')
+}
+actions.studio=()=>{
+ show('Image Studio',lead('PROCEDURAL ART','Design a reactor wallpaper','Move the slider to recolor the reactor. Save the result as a PNG.')+'<canvas id="art" width="900" height="900" style="display:block;max-width:100%;width:min(340px,42vh);margin:auto"></canvas><input aria-label="Artwork hue" type="range" min="0" max="360" id="hue"><div class="actions">'+button('saveArt','Save PNG','primary')+'</div>')
+ const art=$('#art'),c=art.getContext('2d')
+ const paint=()=>{c.fillStyle='#040b12';c.fillRect(0,0,900,900);c.filter='hue-rotate('+$('#hue').value+'deg)';c.drawImage(core,0,0);c.drawImage($('.orb img'),375,382,150,136);c.filter='none'}
+ $('#hue').value=hue;$('#hue').oninput=paint;paint()
+ actions.saveArt=()=>{const a=document.createElement('a');a.download='Aura.png';a.href=art.toDataURL();a.click()}
+}
+</script>
+<script type="text/plain" id="licenses">Aura OS interactive browser demonstration
+Copyright 2026 Ayush Viradiya
+Aura OS was originally adapted from Mark-LVII / MARK 56 by FatihMakes.
+Except where separately noted, this demo is licensed under CC BY-NC 4.0.
+https://creativecommons.org/licenses/by-nc/4.0/
+
+mesh.js contains geometry derived from MediaPipe canonical_face_model.obj.
+Source: https://github.com/google-ai-edge/mediapipe
+Copyright 2019-2023 The MediaPipe Authors.
+Licensed under the Apache License, Version 2.0. See Apache-2.0.txt.
+Modifications: UV coordinates omitted and triangle faces converted into unique
+edge pairs and JavaScript arrays for the web demo.
+
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright [yyyy] [name of copyright owner]
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.</script>
+</body></html>

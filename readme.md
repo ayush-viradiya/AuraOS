@@ -1,268 +1,257 @@
 <p align="center">
-  <img src="assets/auraos_hero.svg" alt="Aura OS Animated Holographic Banner" width="100%" />
+  <img src="assets/auraos_hero.svg" width="100%" alt="Aura OS · Ayush’s Unified Responsive Assistant" />
+</p>
+
+<h2 align="center">A desktop you can interrupt mid-sentence.</h2>
+
+<p align="center">
+  Speak in English, Hindi or Hinglish. Watch Aura work on your desktop.<br />
+  Change the plan while it’s listening.
 </p>
 
 <p align="center">
-  <img src="assets/aura_os_logo.jpg" alt="Aura OS Emblem" width="110" />
-</p>
-
-<h3 align="center">
-  <strong>Real-Time Voice • Deep Biometrics • Active-Defense Security • Desktop + Android Autonomy</strong>
-</h3>
-
-<p align="center">
-  <a href="https://github.com/ayush-viradiya/AuraOS"><img src="https://img.shields.io/badge/Python-3.11%2B-00F0FF?style=for-the-badge&logo=python&logoColor=02060B" alt="Python 3.11+"/></a>
-  <img src="https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-062033?style=for-the-badge&logo=windows&logoColor=00F0FF" alt="Cross Platform"/>
-  <img src="https://img.shields.io/badge/AI-Gemini%20Live%20%2B%20Ollama%20%2B%20Groq-00C896?style=for-the-badge&logo=googlegemini&logoColor=white" alt="AI Engines"/>
-  <img src="https://img.shields.io/badge/Vision-YuNet%20%2B%20SFace%20v4-0EA5E9?style=for-the-badge&logo=opencv&logoColor=white" alt="OpenCV Biometrics"/>
-  <img src="https://img.shields.io/badge/Tests-510%20Passing-00FF9D?style=for-the-badge&logo=pytest&logoColor=02060B" alt="510 Tests Passing"/>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-CC%20BY--NC%204.0-7C3AED?style=for-the-badge" alt="License"/></a>
+  <a href="https://github.com/ayush-viradiya/AuraOS/actions/workflows/ci.yml"><img src="https://github.com/ayush-viradiya/AuraOS/actions/workflows/ci.yml/badge.svg" alt="AuraOS CI" /></a>
+  <a href="requirements.txt"><img src="https://img.shields.io/badge/Python-3.11-22d3ee?labelColor=0d1b2a&amp;logo=python&amp;logoColor=white" alt="Python 3.11" /></a>
+  <a href="gui/"><img src="https://img.shields.io/badge/Desktop-PyQt6-5eead4?labelColor=0d1b2a&amp;logo=qt&amp;logoColor=white" alt="PyQt6 desktop" /></a>
+  <a href="plugins/android_control.py"><img src="https://img.shields.io/badge/Android-ADB-a3e635?labelColor=0d1b2a&amp;logo=android&amp;logoColor=white" alt="Android via ADB" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-CC_BY--NC_4.0-c4b5fd?labelColor=0d1b2a" alt="CC BY-NC 4.0" /></a>
 </p>
 
 <p align="center">
-  <strong>Built, Customized & Maintained by <a href="https://github.com/ayush-viradiya">Ayush Viradiya</a></strong><br/>
-  <a href="#-quick-start">Quick Start</a> •
-  <a href="#-flagship-capabilities">Capabilities</a> •
-  <a href="#-system-architecture">Architecture</a> •
-  <a href="#-command-cheat-sheet">Commands</a> •
-  <a href="#-security--privacy">Security</a>
+  <a href="demo/AuraOS.html"><strong>▶　GET THE INTERACTIVE DEMO</strong></a>　·　
+  <a href="#quick-start">Install Aura</a>　·　
+  <a href="#command-deck">Commands</a>　·　
+  <a href="#inside-aura">Features</a>　·　
+  <a href="#build-your-own">Build a skill</a>
 </p>
 
 <p align="center">
-  <img src="assets/auraos_divider.svg" alt="divider" width="100%" />
+  <a href="demo/AuraOS.html"><img src="demo/preview.png" width="100%" alt="Aura OS demo console with a glowing reactor, activity log, virtual desktop and Android mirror" /></a>
 </p>
 
-## 🌌 Why Aura OS Feels Different
+### Try Aura in one file
 
-Most assistants live inside a browser tab and only reply in text.  
-**Aura OS** lives directly on your machine inside a holographic **PyQt6 HUD** — it **sees your screen, recognizes faces & voices, defends your laptop while you step away, speaks with real human expression, and controls both your PC and Android phone from anywhere.**
+Open [**AuraOS.html**](demo/AuraOS.html), click **Download raw file** in the GitHub toolbar, then open the downloaded file in your browser. No clone, Python setup or API key required.
+
+- **Guided tour** — Watch the pointer open Chrome and find Study Coach in a virtual desktop. Then try the phone, face scanner, briefing, memory graph and quiz.
+- **Console** — Try `Remember the launch is Friday`, `Open notes` or `Start a 1 minute timer`. Tap the reactor to shift its color.
+- **Playground** — Browse 112 entries. **Try** opens an interactive control. **Scenario** shows a scripted example.
+
+The [web demo](demo/) uses local commands and sample data. It never connects to your real desktop, phone, camera or accounts. Optional voice input depends on your browser and may use its online speech service.
+
+<p align="center">
+  <img src="assets/auraos_divider.svg" width="100%" alt="" />
+</p>
+
+## One breath, three names
+
+> “Aura, open GitHub. Call the repository ‘Orbit’… no, sorry, ‘Orbit Labs’… **mera matlab ‘Orbit Studio’**.”
+
+Here’s what the [Live Operator](LIVE_OPERATOR.md) keeps for review as you correct yourself.
+
+```diff
+- Orbit
+- Orbit Labs
++ Orbit Studio
+```
+
+Aura can start opening GitHub while you’re still speaking. A project review shows the corrected name, folder and visibility in the desktop HUD. **The review is read-only.** It won’t sign in, create a repository or upload files.
+
+[See the correction tests ↗](tests/test_live_operator.py) · [Follow the live session ↗](core/live_session.py)
+
+## Command deck
+
+Start with **“Aura, system health dikhao.”** These phrases have [local shortcuts](core/fast_commands.py), so Aura can pick the right tool without asking a model to interpret them.
+
+| Say it | What to look for |
+| :--- | :--- |
+| `Readiness check` | Which backends are available and where a fallback might be needed |
+| `Skills dikhao` | A list of installed skill packs in the HUD |
+| `Abhi kaunsi voice hai?` | The current voice selection |
+| `Privacy hide` → `Privacy restore` | Sensitive windows minimize, then the same windows return |
+| `Kaun bol raha hai?` | A speaker identification attempt using enrolled voices |
+| `Security check` | A report from Face Lock |
+
+<p align="center">
+  <img src="assets/auraos_divider.svg" width="100%" alt="" />
+</p>
+
+## Inside Aura
 
 <table>
   <tr>
-    <td width="25%" align="center">
-      <h3>🎙️ Human Voice</h3>
-      <p>10 expressive Gemini Live HD voices, 8-emotion prosody, hot-reload switching & broadcast DSP mastering.</p>
-    </td>
-    <td width="25%" align="center">
-      <h3>🧠 v4 Face Memory</h3>
-      <p>4-view Gamma TTA, sub-centroids, lookalike guard, unknown-visitor clustering & one-command promotion.</p>
-    </td>
-    <td width="25%" align="center">
-      <h3>🛡️ Active Face Lock</h3>
-      <p>Challenge liveness, USB/power tamper alerts, duress PIN, hash-chained logs & panic lockdown.</p>
-    </td>
-    <td width="25%" align="center">
-      <h3>⚡ Smart Autonomy</h3>
-      <p>WhatsApp AI, Telegram deck, 60 FPS Android control, Privacy Auto-Hide & self-healing Watchdog.</p>
-    </td>
+    <td align="center" width="33%"><a href="plugins/"><strong>68</strong><br />Plugins</a></td>
+    <td align="center" width="34%"><a href="actions/"><strong>22</strong><br />Action tools</a></td>
+    <td align="center" width="33%"><a href="skills/"><strong>22</strong><br />Skill packs</a></td>
   </tr>
 </table>
 
-<p align="center">
-  <img src="assets/auraos_divider.svg" alt="divider" width="100%" />
-</p>
-
-## 🧭 System Architecture
-
-```mermaid
-flowchart TB
-    subgraph Inputs ["🎯 Multimodal Inputs"]
-        V["🎙️ Live Mic + Speaker Gate"]
-        C["📷 Shared CameraHub (YuNet + SFace)"]
-        T["📱 Telegram Mission Control"]
-        W["💬 WhatsApp Desktop"]
-    end
-
-    subgraph Core ["⚡ Aura OS Intelligence Core"]
-        F["⚡ Fast-Path Router (<10ms)"]
-        M["🧠 Hybrid AI Router\n(Gemini Live + Ollama + Groq)"]
-        B["🔐 Biometric & Security Engine\n(Face Lock + Voice ID + Privacy Guard)"]
-        WD["🩺 Self-Healing Watchdog\n+ Power Sense"]
-    end
-
-    subgraph Outputs ["🖥️ Real-World Control"]
-        HUD["Holographic PyQt6 HUD\n+ Aura Pointer"]
-        PC["Windows/OS Actions\nApps • Files • Audio • Browser"]
-        PH["Android Control (ADB)\n+ 60 FPS scrcpy Mirror"]
-        RPT["PDF Reports • Rewind DB\n• Security Audit Chain"]
-    end
-
-    Inputs --> F
-    F --> Outputs
-    F --> M
-    M --> B
-    B --> Outputs
-    M --> PC
-    M --> PH
-    M --> RPT
-    WD -. monitors & recovers .-> Core
-    Core --> HUD
-```
-
-<p align="center">
-  <img src="assets/auraos_divider.svg" alt="divider" width="100%" />
-</p>
-
-## 🚀 Flagship Capabilities
+These are bundled tools and packs. Expand a section to see how they work together and what each one needs.
 
 <details open>
-  <summary><b>🧠 1. v4 Deep Face Recognition & Multi-Person Memory</b> — <code>core/face_memory.py</code> • <code>plugins/face_memory.py</code></summary>
-  <br/>
-  <ul>
-    <li><b>Conditional 4-View Adaptive Gamma TTA:</b> fuses original, horizontally flipped, LAB-CLAHE, and automatic gamma-corrected views for rock-solid dim/backlit accuracy.</li>
-    <li><b>MAD Outlier Pruning & Diverse Exemplars:</b> removes noisy frames and builds clean, pose-diverse biometric templates (up to <b>3 cosine k-means++ sub-centroids</b> per person).</li>
-    <li><b>6-Signal Anti-Confusion Matching:</b> global centroid + sub-centroid + pose centroid + top-3 sample consensus + L2 distance + 5-landmark facial geometry sanity + <b>Hard-Negative Lookalike Margin Guard</b>.</li>
-    <li><b>Unknown-Visitor Memory & Promotion:</b> clusters recurring strangers as <code>Visitor #1, #2...</code> and promotes them into named profiles in one command (<code>promote_visitor</code>).</li>
-    <li><b>Smart Diagnostics:</b> pairwise face <code>compare</code>, biometric security <code>audit</code> (0–100 health), profile <code>drift</code> detection, time-aware greetings, and optional Gemini Vision <code>analyze</code>.</li>
-  </ul>
-</details>
+<summary><b>01　◉　Voice &amp; HUD</b>　·　Correct a draft while you dictate</summary>
 
-<details open>
-  <summary><b>🛡️ 2. Hardened Active-Defense Face Lock</b> — <code>plugins/face_lock.py</code> • <code>core/inputlock.py</code></summary>
-  <br/>
-  <ul>
-    <li><b>Active Challenge Liveness:</b> random head-turn challenge (<code>left</code>/<code>right</code>/<code>up</code>/<code>down</code>) in High-Alert/night modes to defeat live video replay attacks.</li>
-    <li><b>Multi-Layer Lock Defenses:</b> bystander/shoulder-surfing guard, camera-tamper detection (covered/blinded), USB & charger unplug alerts, repeat-intruder fingerprinting, and exponential anti-brute-force cooldown.</li>
-    <li><b>Dynamic Threat Escalation:</b> live threat score (<code>0–100</code>, <code>LOW</code> → <code>CRITICAL</code>) automatically tightens verification to 4 frames + boosted cosine floor.</li>
-    <li><b>Emergency & Night Controls:</b> walk-away auto-lock (<code>arm_away</code>), scheduled night strict hours, one-command <code>lockdown</code>, silent <b>duress PIN</b> (unlocks cleanly while firing silent snapshot + Telegram alert), and optional secondary <b>passphrase 2FA</b>.</li>
-    <li><b>Tamper-Evident Forensics:</b> SHA-256 <b>hash-chained security log</b> (<code>memory/security_events.jsonl</code>) verified by <code>security_check</code>.</li>
-  </ul>
-</details>
+Ask Aura to capture a checklist, move an item to another section, then undo the last edit. The HUD keeps the draft visible while you speak. If you edit during a save, the newer revision stays open.
 
-<details open>
-  <summary><b>🎙️ 3. Human Voice Realism & Speaker Voice Biometrics</b> — <code>core/voice_realism.py</code> • <code>core/voice_id.py</code> • <code>core/live_speaker_gate.py</code></summary>
-  <br/>
-  <ul>
-    <li><b>10 Expressive Gemini Live HD Voices:</b> default <code>Orus</code>, plus <code>Algieba</code>, <code>Enceladus</code>, <code>Achird</code>, <code>Charon</code>, <code>Puck</code>, <code>Fenrir</code>, <code>Aoede</code>, <code>Kore</code>, and <code>Sulafat</code> — with <b>instant live hot-reload</b> wired directly into <code>main.py</code>.</li>
-    <li><b>8-Emotion Prosody & Audio Mastering:</b> natural speech humanizer (paths, abbreviations, units, pauses) + pure-NumPy mastering chain (DC removal, 75 Hz high-pass, analog soft warmth, micro fade-in/out, peak normalization).</li>
-    <li><b>55-D Speaker Voiceprints:</b> MFCC + delta-MFCC + F0 pitch + spectral shape + formant ratios to distinguish Owner vs roommate/friend/stranger.</li>
-    <li><b>Owner-Priority Arbitration & Live Speaker Gate:</b> Owner always wins priority when multiple people speak; sensitive actions stay restricted to the verified Owner; fuses into dual Face + Voice ownership trust scores (<code>VERIFIED_OWNER_DUAL</code>).</li>
-  </ul>
+- **Gemini Live** handles two-way audio. The configurable pipeline lets you choose speech recognition, a language model and speech synthesis separately.
+- **VisemeStream** turns speech into timed mouth shapes for the avatar. The HUD also hosts quizzes, code reviews, videos and mission checklists.
+
+[Live Draft](core/live_draft.py) · [Voice pipeline](providers/engine_pipeline.py) · [Lip sync](core/viseme.py) · [HUD](gui/hud.py)
+
 </details>
 
 <details>
-  <summary><b>⚡ 4. Unified Smart Desk, Privacy Auto-Hide & Self-Healing Hub</b> — <code>plugins/smart_desk.py</code></summary>
-  <br/>
-  <ul>
-    <li><b>Privacy Guard (<code>core/privacy_guard.py</code>):</b> automatically minimizes sensitive windows (WhatsApp, Gmail, bank, vault, <code>.env</code>, Telegram) when a non-owner appears and restores only those exact windows for the Owner.</li>
-    <li><b>Behavior Anomaly Monitor (<code>core/behavior_guard.py</code>):</b> privacy-respecting (no keylogging) window-switch burst & admin-tool anomaly scorer (<code>0–100</code>).</li>
-    <li><b>Self-Healing Watchdog (<code>core/watchdog.py</code>):</b> probes subsystems and auto-recovers faults with cooldown backoff.</li>
-    <li><b>Shared Infrastructure:</b> reference-counted <code>camera_hub.py</code>, battery-aware <code>power_sense.py</code>, contextual <code>return_briefing.py</code>, cross-device <code>security_sync.py</code>, and zero-LLM <code>fast_commands.py</code>.</li>
-  </ul>
+<summary><b>02　⌖　Desktop Pilot</b>　·　Follow the pointer from intent to action</summary>
+
+The screen agent reads Windows controls and compares the screen before and after an action. The Aura pointer shows the target. A visible change gives the agent evidence to inspect before it continues.
+
+- **Turbo Pilot** parses streamed commands one line at a time.
+- **Chrome Bridge** connects to live tabs. Its setup includes a browser extension and a native host.
+- **Workspace Director** and the macro recorder handle repeatable desktop routines.
+
+[Screen agent](plugins/screen_agent.py) · [Pilot commands](core/pilot_dsl.py) · [Chrome setup](integrations/chrome_bridge/README.md) · [Pointer](gui/aura_cursor.py)
+
 </details>
 
 <details>
-  <summary><b>📱 5. Telegram Mission Control & WhatsApp AI Assistant</b></summary>
-  <br/>
-  <ul>
-    <li><b>Telegram Deck:</b> <code>/deck</code>, <code>/remote</code>, <code>/watch</code>, <code>/apps</code>, <code>/top</code>, <code>/grab</code>, <code>/clip</code>, <code>/panic</code>, plus direct security commands: <code>/lockdown</code>, <code>/threat</code>, <code>/intruders</code>, <code>/sec_check</code>, <code>/away_lock</code>, and <code>/fast</code>.</li>
-    <li><b>WhatsApp Desktop AI (<code>plugins/whatsapp.py</code>):</b> reliable 1-on-1 messaging, smart away auto-reply with memory, group-chat protection, welcome-back briefing, and urgent Telegram escalation.</li>
-  </ul>
+<summary><b>03　◇　Memory &amp; study</b>　·　Pick up yesterday’s work</summary>
+
+Search saved facts, earlier conversations and reports through a local SQLite index. Explore relationships in the knowledge graph or revisit a study topic with flashcards scheduled by the SM-2 algorithm.
+
+- **Laptop Rewind** keeps a bounded local activity timeline when enabled.
+- **System Audio Copilot** can capture playback audio for lecture notes. Check the selected input because automatic mode can fall back to the microphone.
+- **Study Coach** puts questions directly in the HUD so you can answer at your own pace.
+
+[Recall](core/hybrid_memory.py) · [Knowledge graph](plugins/knowledge_graph.py) · [Flashcards](plugins/ai_professor.py) · [Audio Copilot](plugins/system_audio_copilot.py)
+
 </details>
 
 <details>
-  <summary><b>🖱️ 6. Aura Pointer, Screen Co-Pilot, Workspace Director & Android Control</b></summary>
-  <br/>
-  <ul>
-    <li><b>Skydive-Style Aura Pointer (<code>gui/aura_cursor.py</code>):</b> click-through, capture-excluded cyan cursor with cubic-Bezier glide paths, trail ripples, and live label pill (<code>Esc</code> aborts).</li>
-    <li><b>Autonomous Computer Use (<code>plugins/screen_agent.py</code>):</b> closed-loop observe → plan → act → verify desktop operator.</li>
-    <li><b>Workspace Director & Macros:</b> voice-to-live-app builder, one-word workspace modes, and variable-aware semantic macros.</li>
-    <li><b>Audio Copilot & Rewind:</b> WASAPI loopback listener (works with Bluetooth), lecture note extractor, and local SQLite activity timeline.</li>
-    <li><b>Android Mobile Control & 60 FPS Mirror:</b> zero-root ADB UI-XML verified actions, hardware-accelerated <code>scrcpy</code> mirroring, notification watcher, and <code>beam_screen</code>.</li>
-    <li><b>Mission Control & Luxury PDFs:</b> disk-persisted multi-step orchestration with styled A4 PDF report rendering.</li>
-  </ul>
+<summary><b>04　↻　Mission Control</b>　·　Pause, revise and resume</summary>
+
+A mission can split work into dependent steps, show progress in the HUD and save checkpoints. On resume, Aura checks saved file fingerprints so you can catch missing or changed outputs.
+
+For longer research and writing, the background task engine uses [researcher](agents/researcher.md), [analyst](agents/analyst.md) and [general](agents/general.md) profiles. You can steer a running task while the voice session continues.
+
+[Mission engine](core/mission_control.py) · [Checkpoint rules](core/mission_plan.py) · [Background tasks](core/tasks/engine.py)
+
+</details>
+
+<details>
+<summary><b>05　▣　Android &amp; remote control</b>　·　Reach across devices</summary>
+
+On an authorized Android device, Aura can inspect the current UI through ADB and target controls by their labels. The mirror tries scrcpy with a 60 FPS cap and can fall back to screenshots in the HUD.
+
+The phone dashboard connects in the other direction. Telegram Remote adds a command deck, while the WhatsApp Desktop plugin offers opt-in one-to-one auto-replies.
+
+[Android bridge](core/android_bridge.py) · [Phone mirror](gui/phone_mirror.py) · [Dashboard](dashboard/) · [Telegram](plugins/telegram_remote.py) · [WhatsApp](plugins/whatsapp.py)
+
+</details>
+
+<details>
+<summary><b>06　◈　Identity &amp; privacy</b>　·　Know what the sensors can tell you</summary>
+
+Face Memory uses YuNet and SFace for local detection and matching. Face Lock adds head-turn challenges, away locking, strict hours and optional alerts. Smart Desk can hide sensitive windows and report subsystem health.
+
+Speaker filtering helps choose which speech reaches the session. An ownership report summarizes recent observations. It does **not** authenticate a sensitive request.
+
+[Face Lock](plugins/face_lock.py) · [Speaker gate](core/live_speaker_gate.py) · [Privacy Guard](core/privacy_guard.py) · [Security events](core/security_sync.py)
+
 </details>
 
 <p align="center">
-  <img src="assets/auraos_divider.svg" alt="divider" width="100%" />
+  <img src="assets/auraos_divider.svg" width="100%" alt="" />
 </p>
 
-## ⚡ Command Cheat-Sheet
+## Quick start
 
-| Say / Send | Action | Latency |
-| :--- | :--- | :--- |
-| `"Deeply enroll my face as owner"` | 20 multi-view adaptive Gamma TTA face scan | Background |
-| `"Enroll my voice as owner"` | 6-clip 55-D speaker voiceprint enrollment | Background |
-| `"Lock karo"` / `/fast lock` | Hardened active-defense Face Lock | `<10ms` local |
-| `"Panic lockdown"` / `/lockdown` | `CRITICAL 100/100` lock + snapshot + alert | `<10ms` local |
-| `"Run security check"` / `/sec_check` | Unified score + hash-chain log verification | `<10ms` local |
-| `"Who is here?"` / `"Kaun bol raha hai?"` | Face scan / Speaker voice identification | Fast local |
-| `"Ownership status"` | Fused Face + Voice trust verdict | `<10ms` local |
-| `"Switch voice to Algieba"` | Live Gemini voice hot-reload | Instant |
-| `"System health"` / `"Privacy hide"` | Unified Health Card / auto-minimize sensitive apps | `<10ms` local |
+The steps below target **Windows with Python 3.11** and PowerShell. Start with the desktop and microphone. Add the camera, phone or messaging integrations when you need them.
 
-<p align="center">
-  <img src="assets/auraos_divider.svg" alt="divider" width="100%" />
-</p>
+**1　Get the source and install dependencies**
 
-## 🛠️ Quick Start
-
-### 1. Clone & Create Virtual Environment
 ```powershell
 git clone https://github.com/ayush-viradiya/AuraOS.git
 cd AuraOS
-python -m venv .venv
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-pip install pyaudiowpatch   # Optional: WASAPI loopback audio for Bluetooth
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-### 2. Optional Local Backup AI (Ollama)
+**2　Launch the HUD**
+
 ```powershell
-ollama pull qwen2.5:3b
+.\.venv\Scripts\python.exe main.py
 ```
 
-### 3. Launch Aura OS
-```powershell
-python main.py
-```
-1. Paste your **Gemini API Key** from [aistudio.google.com/app/apikey](https://aistudio.google.com/app/apikey) on the first-time setup screen.
-2. *(Optional)* Add **Ollama** or **Groq** under **⚙ PROVIDERS → Sidecar** for automatic quota failover.
-3. *(Optional)* Add your **Telegram Bot Token & User ID** under **⚙ PLUGIN SETTINGS → Telegram Remote**.
-4. *(Optional)* Set your **Unlock PIN** in Settings before enabling Face Lock / walk-away auto-lock.
+For Gemini Live, enter your [Gemini API key](https://aistudio.google.com/app/apikey) in the setup screen. Select your audio devices, then try **“Voice status”** and **“Readiness check.”**
 
-### 4. Verify Health
-```powershell
-python -m pytest -q
-```
+<details>
+<summary><b>Optional equipment &amp; integrations</b></summary>
 
-<p align="center">
-  <img src="assets/auraos_divider.svg" alt="divider" width="100%" />
-</p>
-
-## 📁 Project Map
-
-| Path | Responsibility |
+| Add | Setup |
 | :--- | :--- |
-| `main.py` | Live voice session, audio-synced captions, hot-reload hooks & orchestrator |
-| `core/` | Biometrics (`face_memory`, `voice_id`), voice mastering (`voice_realism`), security (`inputlock`, `privacy_guard`, `behavior_guard`, `watchdog`), hubs (`camera_hub`, `power_sense`, `fast_commands`, `security_sync`, `telegram`) |
-| `plugins/` | Modular extensions (`face_lock`, `face_memory`, `voice_id`, `voice_control`, `smart_desk`, `sentry_mode`, `whatsapp`, `android_control`, `screen_agent`, `system_audio_copilot`, `laptop_rewind`, etc.) |
-| `actions/` | Native OS powers (apps, browser, files, settings, search, YouTube, weather) |
-| `agents/` | Specialized background agent profiles (`analyst`, `general`, `researcher`) |
-| `gui/` | Holographic PyQt6 HUD, gauges, lock screen, Aura pointer & theme engine |
-| `assets/` | Custom Aura OS logo & animated SVG HUD graphics |
-| `tests/` | Automated `pytest` suite (**510 passing**) |
+| Local model | With Ollama installed, run `ollama pull qwen2.5:3b`. Select the model in Providers. |
+| Local speech preview | Follow the [Windows preview guide](LIVE_OPERATOR.md) for the optional Whisper worker. |
+| Windows playback capture | Run `.\.venv\Scripts\python.exe -m pip install pyaudiowpatch` for WASAPI loopback. |
+| Chrome tabs | Install the [extension and native host](integrations/chrome_bridge/README.md). |
+| Android mirror | Install ADB, authorize your computer on your phone and optionally install scrcpy. |
+| Telegram | Configure your bot token and user ID in the Telegram Remote plugin settings. |
+| Face Lock | Set and test your unlock PIN before enabling automatic locking. |
+
+</details>
+
+> [!IMPORTANT]
+> Keep API keys, personal memory, recordings and camera captures out of commits. Cloud models and remote integrations can send selected content off your device. Check the active provider and the destination before sharing a screen, file or message.
+
+## Build your own
+
+**Start with a [skill pack](skills/)** when the tools already exist. **Write a [plugin](plugins/_template.py)** when Aura needs a new ability.
+
+The [project briefing pack](skills/project-preflight-and-brief.toml) shows how one step feeds another. A memory search produces notes, a file step writes Markdown, and the final step converts it to PDF.
+
+```mermaid
+flowchart LR
+    A["Project name"] --> B["Search memory"]
+    B --> C["Write Markdown"]
+    C --> D["Create PDF"]
+    classDef input fill:#102338,stroke:#38bdf8,color:#e0f2fe
+    classDef work fill:#092d32,stroke:#2dd4bf,color:#ccfbf1
+    classDef result fill:#261d42,stroke:#a78bfa,color:#ede9fe
+    class A input
+    class B,C work
+    class D result
+```
+
+<details>
+<summary><b>Developer console</b>　·　Runtime architecture, plugin contract and tests</summary>
+
+| Layer | Entry point | Responsibility |
+| :--- | :--- | :--- |
+| Voice session | [main.py](main.py) | Async audio, live turns and ordered tool dispatch |
+| Desktop | [ui.py](ui.py) → [window.py](gui/window.py) | One Qt application, with signals carrying updates to the main thread |
+| Tools | [actions/](actions/) · [plugins/](plugins/) | Worker-thread execution and short spoken results |
+| Skills | [skill_loader.py](core/skill_loader.py) → [Mission Control](core/mission_control.py) | Pack discovery, readiness checks and execution |
+| Providers | [providers/](providers/) · [gemini.py](core/gemini.py) | Speech, model selection and fallback |
+| Reliability | [tests/](tests/) · [CI](.github/workflows/ci.yml) | Regression suites and capability checks |
+
+Read [AGENTS.md](AGENTS.md) before contributing. A plugin declares `PLUGIN` and exports `run(parameters, player=None, session_memory=None)`. Use the player methods for UI updates. Only the Qt main thread should touch widgets.
+
+Run the focused Live Operator tests from the project root.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install pytest
+.\.venv\Scripts\python.exe -m pytest tests/test_live_flow.py tests/test_windows_prefix.py -q
+```
+
+</details>
 
 <p align="center">
-  <img src="assets/auraos_divider.svg" alt="divider" width="100%" />
+  <img src="assets/auraos_divider.svg" width="100%" alt="" />
 </p>
 
-## 🔒 Security & Privacy
-
-- **Local-First Biometrics:** All face embeddings, voiceprints, intruder snapshots, and activity timelines stay strictly on your machine.
-- **Zero Secret Leaks:** `.gitignore` protects `config/api_keys.json`, `config/mcp_servers.json`, `config/certs/`, `memory/*.json`, `memory/*.sqlite3*`, `uploads/`, and `reports/`.
-- **Human-in-the-Loop Safety:** Irreversible actions require explicit confirmation; file/setting changes support *"undo that"*.
-- **Tamper-Evident Logs:** Security events are SHA-256 hash-chained (`memory/security_events.jsonl`).
-
 <p align="center">
-  <img src="assets/auraos_divider.svg" alt="divider" width="100%" />
-</p>
-
-## 👤 Ownership & License
-
-<p align="center">
-  <strong>Aura OS</strong> is built, customized, and maintained by <strong>Ayush Viradiya</strong> (<a href="https://github.com/ayush-viradiya">@ayush-viradiya</a>).<br/>
-  Licensed under <strong>CC BY-NC 4.0</strong> — see <a href="LICENSE">LICENSE</a> for full terms and attribution notice.
+  <img src="assets/aura_os_logo.jpg" width="64" alt="Aura OS emblem" /><br />
+  <strong>Ayush’s Unified Responsive Assistant</strong><br />
+  Built and maintained by <a href="https://github.com/ayush-viradiya"><strong>Ayush Viradiya</strong></a><br />
+  <sub>Originally adapted from Mark-LVII / MARK 56 by FatihMakes · <a href="LICENSE">CC BY-NC 4.0</a> · Non-commercial use only</sub>
 </p>

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#040b12">
+<title>Aura OS · Interactive demo</title>
+<link rel="icon" href="mark.svg">
+<link rel="stylesheet" href="style.css">
+<script defer src="catalog.js"></script>
+<script defer src="mesh.js"></script><script defer src="core.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<header>
+ <div class="brand"><img src="mark.svg" width="38" alt="">AURA<span>OS</span></div>
+ <nav><button data-act="home" class="active"><i data-i="pulse"></i>Console</button><button data-act="library"><i data-i="grid"></i>Playground</button><button data-act="tour"><i data-i="play"></i>Guided tour</button></nav>
+ <div class="tools"><button data-act="sound" title="Enable spoken replies" aria-label="Enable spoken replies"><i data-i="mute"></i></button><button data-act="full" title="Fullscreen" aria-label="Fullscreen"><i data-i="full"></i></button><a href="https://github.com/ayush-viradiya/AuraOS" target="_blank" rel="noopener" aria-label="GitHub repository"><i data-i="github"></i></a></div>
+</header>
+<main>
+ <div class="strip"><span><b class="dot"></b> SYSTEM ONLINE</span><span>INTERACTIVE DEMO</span><time id="clock"></time></div>
+ <div class="workspace">
+  <aside class="left">
+   <section><h2><i data-i="pulse"></i>System vitals<small>SIM</small></h2>
+    <div class="metric">CPU load<strong id="cpu">24%</strong></div><canvas id="graph" width="430" height="86" aria-label="Simulated CPU activity"></canvas>
+    <div class="metric">Memory<strong id="ram">6.4 GB</strong></div><div id="meter"></div>
+   </section>
+   <section><h2><i data-i="terminal"></i>Activity log</h2><div id="logs"></div></section>
+  </aside>
+  <article>
+   <div class="orb"><canvas id="core" width="900" height="900" aria-hidden="true"></canvas>
+   <button data-act="core" aria-label="Switch core color" title="Switch core color"><img src="mark.svg" alt=""></button></div>
+   <div class="state"><span></span><label id="state">AURA READY</label><span></span></div>
+   <h1 id="reply" aria-live="polite">How can I help you?</h1>
+  </article>
+  <aside class="right">
+   <section><h2><i data-i="bolt"></i>Quick launch</h2><div id="shortcuts"></div>
+    <button class="browse" data-act="library">Explore all features <i data-i="arrow"></i></button>
+   </section>
+  </aside>
+ </div>
+ <div class="dock">
+  <form id="command"><button type="button" class="mic" data-act="mic" title="Voice input" aria-label="Voice input"><i data-i="mic"></i></button><input id="input" autocomplete="off" placeholder="Ask Aura or type a command..." aria-label="Command" maxlength="240"><kbd>/</kbd><button class="send" aria-label="Send command"><i data-i="send"></i></button></form>
+  <div id="suggestions"><button data-q="What can you do?">What can you do?</button><button data-q="Open Chrome">Open Chrome</button><button data-q="Quiz me">Quiz me</button><button data-q="Start a focus timer">Start a focus timer</button></div>
+ </div>
+</main>
+<footer><span>AURA OS &nbsp; / &nbsp; BY <a href="https://github.com/ayush-viradiya">AYUSH VIRADIYA</a></span><button data-act="about">Demo limits &amp; privacy <i data-i="info"></i></button></footer>
+<dialog id="panel" aria-labelledby="title"><div class="panelhead"><button data-act="back" aria-label="Back" id="back"><i data-i="left"></i></button><h2 id="title"></h2><button data-act="close" aria-label="Close"><i data-i="close"></i></button></div><div id="view"></div><div id="tourbar"></div></dialog>
+<noscript>Enable JavaScript to run the interactive Aura demo.</noscript>
+</body></html>

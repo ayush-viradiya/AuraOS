@@ -1,0 +1,12 @@
+Aura OS interactive browser demonstration
+Copyright 2026 Ayush Viradiya
+Aura OS was originally adapted from Mark-LVII / MARK 56 by FatihMakes.
+Except where separately noted, this demo is licensed under CC BY-NC 4.0.
+https://creativecommons.org/licenses/by-nc/4.0/
+
+mesh.js contains geometry derived from MediaPipe canonical_face_model.obj.
+Source: https://github.com/google-ai-edge/mediapipe
+Copyright 2019-2023 The MediaPipe Authors.
+Licensed under the Apache License, Version 2.0. See Apache-2.0.txt.
+Modifications: UV coordinates omitted and triangle faces converted into unique
+edge pairs and JavaScript arrays for the web demo.
