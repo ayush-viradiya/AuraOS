@@ -21,6 +21,12 @@ def _isolate_seal(monkeypatch, tmp_path):
     monkeypatch.setattr(lock_seal, "_MIRROR_PATH", mirror)
     monkeypatch.setattr(lock_seal, "_KEY_PRIMARY", key_p)
     monkeypatch.setattr(lock_seal, "_KEY_MIRROR", key_m)
+    monkeypatch.setattr(
+        lock_seal, "_LEGACY_PRIMARY_PATH", tmp_path / "repo" / "memory" / "lock_state.sealed"
+    )
+    monkeypatch.setattr(
+        lock_seal, "_LEGACY_KEY_PRIMARY", tmp_path / "repo" / "memory" / ".lock_seal.key"
+    )
     monkeypatch.setattr(lock_seal, "_USE_REGISTRY", False)
     monkeypatch.setattr(lock_seal, "_BASE_DIR", tmp_path / "app")
     monkeypatch.setattr(lock_seal, "_WATCHED_FILES", ("face_lock.py",))
@@ -33,6 +39,37 @@ def test_clean_first_run_is_unlocked(monkeypatch, tmp_path):
     assert st["locked"] is False
     assert st["tampered"] is False
     assert st["code_integrity_ok"] is True
+
+
+def test_legacy_repo_seal_is_rotated_out_of_source_tree(monkeypatch, tmp_path):
+    primary, mirror, key_p, key_m, _watched = _isolate_seal(monkeypatch, tmp_path)
+    legacy_state = lock_seal._LEGACY_PRIMARY_PATH
+    legacy_key = lock_seal._LEGACY_KEY_PRIMARY
+    legacy_state.parent.mkdir(parents=True, exist_ok=True)
+
+    old_key = b"o" * lock_seal._KEY_BYTES
+    legacy_key.write_text(lock_seal._protect_key_bytes(old_key), encoding="utf-8")
+    payload = lock_seal._default_payload()
+    payload.update(
+        {
+            "locked": True,
+            "holders": {"face_lock": {"title": "Locked", "line": "Verify", "fallback": True}},
+            "reason": "manual_lock",
+            "seq": 7,
+        }
+    )
+    legacy_state.write_text(lock_seal._sign_envelope(payload, old_key), encoding="utf-8")
+
+    st = lock_seal.check_startup_lock()
+
+    assert st["locked"] is True
+    assert st["tampered"] is False
+    assert not legacy_state.exists()
+    assert not legacy_key.exists()
+    assert primary.is_file() and mirror.is_file()
+    new_key = lock_seal._reveal_key_bytes(key_p.read_text(encoding="utf-8"))
+    assert new_key is not None and new_key != old_key
+    assert lock_seal._reveal_key_bytes(key_m.read_text(encoding="utf-8")) == new_key
 
 
 def test_lock_persists_across_restart_and_unlocks_cleanly(monkeypatch, tmp_path):
