@@ -4,8 +4,9 @@ core/lock_seal.py — Tamper-Evident, Fail-Closed Persistent Lock Seal.
 Fixes the close-and-reopen lock bypass:
 1. OS-bound HMAC-SHA256 key (Windows DPAPI user+machine bound via
    core.secretstore, or core.oskey on non-Windows) stored in two locations.
-2. Triple-redundant sealed lock state (primary in memory/, external mirror in
-   %LOCALAPPDATA%/AuraOS/, and Windows HKCU registry anchor on Windows).
+2. Triple-redundant sealed lock state outside the source tree (primary and
+   mirror under %LOCALAPPDATA%/AuraOS/ on Windows, plus the HKCU registry
+   anchor). Runtime key/state files must never live in the repository.
 3. Fail-closed verification:
    - Any single copy saying locked=True keeps AuraOS locked.
    - Any corrupted / invalid-HMAC / missing-mirror / rollback copy fails
@@ -46,10 +47,15 @@ def _default_mirror_dir() -> Path:
     return Path(xdg) / "auraos"
 
 
-_PRIMARY_PATH = _BASE_DIR / "memory" / "lock_state.sealed"
-_MIRROR_PATH = _default_mirror_dir() / "lock_seal.dat"
-_KEY_PRIMARY = _BASE_DIR / "memory" / ".lock_seal.key"
-_KEY_MIRROR = _default_mirror_dir() / ".lock_seal.key"
+_STATE_DIR = _default_mirror_dir()
+_PRIMARY_PATH = _STATE_DIR / "primary" / "lock_state.sealed"
+_MIRROR_PATH = _STATE_DIR / "lock_seal.dat"
+_KEY_PRIMARY = _STATE_DIR / "primary" / ".lock_seal.key"
+_KEY_MIRROR = _STATE_DIR / ".lock_seal.key"
+# Legacy locations inside the source tree. They are read only to migrate and
+# rotate an exposed key, then deleted; new state is never written there.
+_LEGACY_PRIMARY_PATH = _BASE_DIR / "memory" / "lock_state.sealed"
+_LEGACY_KEY_PRIMARY = _BASE_DIR / "memory" / ".lock_seal.key"
 _REGISTRY_KEY = r"Software\AuraOS\SecurityLock"
 _REGISTRY_VALUE = "Seal"
 _REGISTRY_KEY_VALUE = "Key"
@@ -207,8 +213,94 @@ def _load_existing_key() -> tuple[bytes | None, dict[str, bool]]:
     return (candidates[0] if candidates else None), present
 
 
+def _migrate_legacy_repo_seal() -> None:
+    """Rotate a legacy in-repo lock key and move state outside the source tree.
+
+    Older builds stored the primary key/state under ``memory/`` in the
+    repository. If those files are present, treat the key as exposed: verify
+    the best existing payload with an old key candidate, re-seal it under a
+    fresh key in the OS state directory, then delete the legacy files. If the
+    payload cannot be verified, leave everything untouched so the normal
+    fail-closed checks still apply.
+    """
+    legacy_state = _read_text_safe(_LEGACY_PRIMARY_PATH)
+    legacy_key_text = _read_text_safe(_LEGACY_KEY_PRIMARY)
+    if legacy_state is None and legacy_key_text is None:
+        return
+
+    # Already rotated: a different primary key exists outside the repo, so
+    # the in-repo files are stale leftovers and can simply be removed.
+    current_primary_text = _read_text_safe(_KEY_PRIMARY)
+    current_primary_key = (
+        _reveal_key_bytes(current_primary_text) if current_primary_text else None
+    )
+    legacy_key = _reveal_key_bytes(legacy_key_text) if legacy_key_text else None
+    if current_primary_key is not None and legacy_key is not None \
+            and not hmac.compare_digest(current_primary_key, legacy_key):
+        for path in (_LEGACY_PRIMARY_PATH, _LEGACY_KEY_PRIMARY):
+            try:
+                path.unlink(missing_ok=True)
+            except Exception:
+                pass
+        return
+
+    key_texts = [legacy_key_text, _read_text_safe(_KEY_MIRROR)]
+    if _registry_active():
+        key_texts.append(_reg_read(_REGISTRY_KEY_VALUE))
+    old_keys: list[bytes] = []
+    for text in key_texts:
+        if not text:
+            continue
+        key = _reveal_key_bytes(text)
+        if key is not None and key not in old_keys:
+            old_keys.append(key)
+
+    raw_copies = [legacy_state, _read_text_safe(_PRIMARY_PATH),
+                  _read_text_safe(_MIRROR_PATH)]
+    if _registry_active():
+        raw_copies.append(_reg_read(_REGISTRY_VALUE))
+    existing_copies = [raw for raw in raw_copies if raw is not None]
+
+    payload: dict[str, Any] | None = None
+    for key in old_keys:
+        valid: list[dict[str, Any]] = []
+        for raw in existing_copies:
+            candidate, status = _verify_envelope(raw, key)
+            if status == "ok" and candidate is not None:
+                valid.append(candidate)
+        if valid:
+            payload = max(
+                valid,
+                key=lambda p: (int(p.get("seq", 0)), 1 if p.get("locked") else 0),
+            )
+            break
+
+    if existing_copies and payload is None:
+        return
+    if payload is None and not old_keys:
+        return
+
+    new_key = os.urandom(_KEY_BYTES)
+    stored = _protect_key_bytes(new_key)
+    if not _write_text_atomic(_KEY_PRIMARY, stored):
+        return
+    if not _write_text_atomic(_KEY_MIRROR, stored):
+        return
+    if _registry_active():
+        _reg_write(_REGISTRY_KEY_VALUE, stored)
+    if payload is not None:
+        _persist_payload(dict(payload), key=new_key)
+
+    for path in (_LEGACY_PRIMARY_PATH, _LEGACY_KEY_PRIMARY):
+        try:
+            path.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
 def _ensure_key() -> bytes:
     """Return existing HMAC key or generate and mirror a new OS-bound one."""
+    _migrate_legacy_repo_seal()
     existing, present = _load_existing_key()
     if existing is not None:
         stored = _protect_key_bytes(existing)
@@ -390,6 +482,7 @@ def check_startup_lock() -> dict[str, Any]:
       -> returns locked=True, tampered=True.
     """
     with _LOCK:
+        _migrate_legacy_repo_seal()
         raw = _read_all_raw()
         existing_sources = [name for name, txt in raw.items() if txt is not None]
         missing_sources = [name for name, txt in raw.items() if txt is None]
@@ -606,6 +699,7 @@ def record_failed_attempt(kind: str = "pin") -> tuple[int, int]:
 def remaining_lockout_s() -> int:
     """Seconds remaining in persistent brute-force lockout (survives restarts)."""
     with _LOCK:
+        _migrate_legacy_repo_seal()
         cur = _read_verified_best_payload()
         if not cur:
             return 0
@@ -615,6 +709,7 @@ def remaining_lockout_s() -> int:
 def reset_attempts() -> None:
     """Reset persisted wrong-attempt counter after successful owner verification."""
     with _LOCK:
+        _migrate_legacy_repo_seal()
         cur = _read_verified_best_payload()
         if not cur:
             return
