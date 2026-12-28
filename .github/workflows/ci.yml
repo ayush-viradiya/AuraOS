@@ -16,8 +16,8 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install pytest
-        run: python -m pip install pytest psutil pillow pywinauto pywin32
+      - name: Install CI dependencies
+        run: python -m pip install pytest numpy opencv-python-headless psutil pillow pywinauto pywin32 httpx requests
 
       - name: Syntax check core, plugins, and actions
         run: |
