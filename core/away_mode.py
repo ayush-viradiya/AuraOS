@@ -1,4 +1,4 @@
-"""Persistent, least-privilege Away Mode monitoring for MARK LVII."""
+"""Persistent, least-privilege Away Mode monitoring for AuraOS."""
 
 from __future__ import annotations
 

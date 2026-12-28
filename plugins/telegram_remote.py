@@ -38,7 +38,7 @@ def test_connection(values: dict) -> tuple[bool, str]:
         if not authorized:
             suffix = " Next: message the bot, copy the user ID it replies with, and add that ID here."
         else:
-            suffix = " Token is valid. Save and restart MARK LVII to begin polling."
+            suffix = " Token is valid. Save and restart AuraOS to begin polling."
         return True, f"Connected to @{username}.{suffix}" if username else f"Bot token is valid.{suffix}"
     except Exception as e:
         return False, f"Could not reach Telegram: {type(e).__name__}. Check internet, VPN, or firewall."

@@ -1579,7 +1579,7 @@ class JarvisLive:
             if getattr(self, "_telegram", None):
                 await self._telegram.send_text(
                     int(meta.get("chat_id") or 0),
-                    "MARK LVII is online but its AI session is not ready yet. "
+                    "AuraOS is online but its AI session is not ready yet. "
                     "Wait for the desktop to show that JARVIS is connected, then send your message again.",
                 )
             return
@@ -1787,7 +1787,7 @@ class JarvisLive:
                         chat_id,
                         img_b,
                         filename=f"jarvis-camera-{time.strftime('%Y%m%d-%H%M%S')}.jpg",
-                        caption="Photo captured by MARK LVII at your request.",
+                        caption="Photo captured by AuraOS at your request.",
                     )
                     if not delivered:
                         detail = self._telegram.status().get("last_error") or "unknown Telegram delivery error"
@@ -1834,7 +1834,7 @@ class JarvisLive:
                 delivered = await self._telegram.send_file(
                     chat_id,
                     str(latest),
-                    "Requested file from MARK LVII",
+                    "Requested file from AuraOS",
                     source="conversation-context",
                 )
                 if delivered:
@@ -1869,7 +1869,7 @@ class JarvisLive:
             )
         except Exception as e:
             if self._telegram:
-                await self._telegram.send_text(chat_id, f"MARK LVII could not process that message: {type(e).__name__}.")
+                await self._telegram.send_text(chat_id, f"AuraOS could not process that message: {type(e).__name__}.")
 
     async def _on_telegram_file(self, meta: dict) -> None:
         chat_id = int(meta.get("chat_id") or 0)
@@ -2458,7 +2458,7 @@ class JarvisLive:
                                     chat_id,
                                     img_b,
                                     filename=f"jarvis-camera-{time.strftime('%Y%m%d-%H%M%S')}.jpg",
-                                    caption="Photo captured by MARK LVII at your request.",
+                                    caption="Photo captured by AuraOS at your request.",
                                 )
                             )
                             if delivered:

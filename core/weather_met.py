@@ -22,8 +22,8 @@ STATE_DIR.mkdir(parents=True, exist_ok=True)
 # MET Norway's terms ask for an identifying User-Agent with a way to reach the
 # operator: the program's name, and (_contact) the config's operator_contact,
 # else the project's public page.
-IDENT = "Jarvis-assistant"
-_PROJECT_PAGE = "https://github.com/FatihMakes"
+IDENT = "AuraOS-assistant"
+_PROJECT_PAGE = "https://github.com/ayush-viradiya/Aura-OS"
 
 
 def user_tz() -> timezone:

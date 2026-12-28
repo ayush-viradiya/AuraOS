@@ -1,7 +1,7 @@
-"""Telegram remote interface for MARK LVII.
+"""Telegram remote interface for AuraOS.
 
 This is a thin long-polling transport. Incoming text is routed by the owning
-application callback into MARK LVII's normal conversation/session; this module
+application callback into AuraOS's normal conversation/session; this module
 does not maintain or call a separate model.
 """
 
@@ -144,7 +144,7 @@ class TelegramRemote:
         if loop is None:
             loop = self._loop
         if loop is None:
-            return "MARK LVII event loop is not ready."
+            return "AuraOS event loop is not ready."
         self._loop = loop
         self._stop_requested = False
         def _launch():
@@ -614,7 +614,7 @@ class TelegramRemote:
         if command == "/start":
             await self._send_text(
                 chat_id,
-                "MARK LVII remote interface connected.\n"
+                "AuraOS remote interface connected.\n"
                 "Use the quick bar below, /deck for Mission Control, or /help for all commands.",
                 reply_markup=self._quick_bar_markup(),
             )
@@ -649,7 +649,7 @@ class TelegramRemote:
             status = self.status()
             await self._send_text(
                 chat_id,
-                "MARK LVII Telegram status:\n"
+                "AuraOS Telegram status:\n"
                 f"- running: {'yes' if status['running'] else 'no'}\n"
                 f"- configured: {'yes' if status['configured'] else 'no'}\n"
                 f"- last received: {status['last_received'] or 'none'}\n"
@@ -835,7 +835,7 @@ class TelegramRemote:
         if command == "/settings":
             await self._send_text(
                 chat_id,
-                "Open MARK LVII, choose ⚙ PLUGIN SETTINGS, and configure Telegram.",
+                "Open AuraOS, choose ⚙ PLUGIN SETTINGS, and configure Telegram.",
             )
             return True
         if command == "/confirm":
@@ -861,10 +861,10 @@ class TelegramRemote:
                 await self._send_text(chat_id, f"Could not cancel confirmation: {type(e).__name__}.")
             return True
         if command == "/deck":
-            await self._send_text(chat_id, "MARK LVII Mission Control:", reply_markup=self._deck_markup())
+            await self._send_text(chat_id, "AuraOS Mission Control:", reply_markup=self._deck_markup())
             return True
         if command == "/remote":
-            await self._send_text(chat_id, "MARK LVII Remote Deck:", reply_markup=self._remote_markup())
+            await self._send_text(chat_id, "AuraOS Remote Deck:", reply_markup=self._remote_markup())
             return True
         if command == "/apps":
             await self._send_apps_deck(chat_id)
@@ -1337,9 +1337,9 @@ class TelegramRemote:
 
         try:
             if data == "cb:deck":
-                await self._send_text(chat_id, "MARK LVII Mission Control:", reply_markup=self._deck_markup())
+                await self._send_text(chat_id, "AuraOS Mission Control:", reply_markup=self._deck_markup())
             elif data == "cb:remote":
-                await self._send_text(chat_id, "MARK LVII Remote Deck:", reply_markup=self._remote_markup())
+                await self._send_text(chat_id, "AuraOS Remote Deck:", reply_markup=self._remote_markup())
             elif data == "cb:screen":
                 img_b = await asyncio.to_thread(self._capture_screen_jpeg)
                 if img_b:
@@ -1506,7 +1506,7 @@ class TelegramRemote:
                 chat_id,
                 "Unauthorized Telegram account.\n"
                 f"Telegram user ID: {user_id}\n"
-                "Add this ID to Authorized Telegram user IDs in MARK LVII.",
+                "Add this ID to Authorized Telegram user IDs in AuraOS.",
             )
             if not sent:
                 self._set_error("Received a message but could not reply; verify the bot token and Telegram API connection.")
@@ -1660,7 +1660,7 @@ class TelegramRemote:
                         if code == 409:
                             self._set_error(
                                 "HTTP 409 conflict: another process is polling this bot. "
-                                "Close other MARK LVII instances or stop the other bot poller."
+                                "Close other AuraOS instances or stop the other bot poller."
                             )
                             await asyncio.sleep(30)
                         elif code == 401:
