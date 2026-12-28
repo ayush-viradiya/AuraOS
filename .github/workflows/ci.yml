@@ -19,13 +19,22 @@ jobs:
       - name: Install CI dependencies
         run: python -m pip install pytest numpy opencv-python-headless psutil pillow pywinauto pywin32 httpx requests
 
+      - name: Reject tracked runtime secrets
+        shell: pwsh
+        run: |
+          $bad = git ls-files -- memory/.lock_seal.key memory/lock_state.sealed "memory/*.key" "memory/*.sealed"
+          if ($bad) {
+            Write-Error "Runtime lock-seal files must not be tracked: $bad"
+            exit 1
+          }
+
       - name: Syntax check core, plugins, and actions
         run: |
           python -m compileall -q core plugins actions
 
       - name: Run core reliability test suites
         run: |
-          python -m pytest tests/test_redaction.py tests/test_phase2_pilot.py tests/test_phase3_skills.py tests/test_phase4_memory.py tests/test_phase5_resilience.py tests/test_phase6_fx_mobile.py tests/test_aura_pointer_and_android.py tests/test_tool_result_reporting.py -q
+          python -m pytest tests/test_lock_seal_and_face_guard.py tests/test_redaction.py tests/test_phase2_pilot.py tests/test_phase3_skills.py tests/test_phase4_memory.py tests/test_phase5_resilience.py tests/test_phase6_fx_mobile.py tests/test_aura_pointer_and_android.py tests/test_tool_result_reporting.py -q
 
       - name: Run AuraOS capability scorecard
         run: python -m tools.eval_suite
