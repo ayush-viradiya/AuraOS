@@ -112,6 +112,18 @@ Turn any Telegram chat with your private bot into a full remote control deck:
 - Disk-persisted cross-domain mission orchestrator (`open_app`, `phone_op`, `memory_search`, `write_file`, `to_pdf`, `telegram`) with a live updating HUD checklist, spoken completion summary, and cancellation between actions. Only one mission runs at a time. Waits are interruptible and actions are never automatically repeated.
 - Automatically formats raw data/package lists into categorized Markdown tables and renders **styled A4 PDFs** (navy banner headers, zebra-striped tables, accent section bars, and page-numbered footers).
 
+### 10. 🧠 v4 Deep Face Recognition, Multi-Person Memory & Hardened Face Lock
+- **Deep Biometric Engine (`core/face_memory.py`, `plugins/face_memory.py`):** OpenCV YuNet + SFace ONNX with **conditional 4-view adaptive Gamma TTA**, **MAD outlier pruning**, **cosine k-means++ sub-centroids**, **diverse exemplar selection**, **6-signal anti-confusion matching** (centroid, sub-centroid, pose, top-K, L2, 5-landmark geometry sanity), **Hard-Negative Lookalike Margin Guard**, **safe adaptive learning**, **multi-face tracker**, **unknown-visitor clustering & one-command promotion (`promote_visitor`)**, **pairwise face `compare`**, **profile drift detection**, and **optional Gemini Vision `analyze`**.
+- **Active-Defense Face Lock (`plugins/face_lock.py`):** Active head-turn challenge liveness (defeats video replay attacks), multi-face bystander guard, camera-tamper detection, USB/charger hardware tamper alerts, repeat-intruder fingerprinting, dynamic threat-level escalation (`LOW` → `CRITICAL`), scheduled night strict hours, walk-away auto-lock (`arm_away`), panic lockdown (`lockdown`), silent **duress PIN**, optional secondary **passphrase 2FA**, SHA-256 **hash-chained tamper-evident security log**, and unified **`security_check`** posture score.
+
+### 11. 🗣️ Human Voice Realism & Speaker Voice Biometrics
+- **Deep Human Voice Engine (`core/voice_realism.py`, `plugins/voice_control.py`):** 10 official expressive Gemini Live HD voices (default **`Orus`**, plus `Algieba`, `Enceladus`, `Achird`, `Charon`, `Puck`, `Fenrir`, `Aoede`, `Kore`, `Sulafat`), live hot-reload switching wired directly into `main.py`, **8-emotion prosody engine**, spoken text humanizer, and a **pure-NumPy broadcast vocal mastering chain** (DC removal, high-pass, soft analog warmth, micro fade-in/out, peak normalization).
+- **Speaker Voice ID & Owner Priority (`core/voice_id.py`, `plugins/voice_id.py`, `core/live_speaker_gate.py`):** 55-D acoustic voiceprints (MFCC + delta + F0 pitch + spectral shape + formant ratios) to recognize Owner vs roommate/friend/stranger, **Owner-Priority Arbitration**, sensitive-command permission gating, streaming **`LiveSpeakerGate`**, and **fused Face + Voice ownership status**.
+
+### 12. ⚡ Unified Smart Desk, Privacy Auto-Hide & Self-Healing Hub
+- **Smart Desk Mode (`plugins/smart_desk.py`):** Coordinates arrival/leave workflows, time-aware desk mood, **`privacy_guard.py`** (auto-minimizes WhatsApp/Gmail/bank/secret windows when a non-owner appears and restores only those exact windows for the Owner), **`behavior_guard.py`** (privacy-respecting window-switch & admin-tool anomaly scorer), and **`watchdog.py`** (self-healing probe + auto-recovery).
+- **Shared Infrastructure:** Reference-counted **`camera_hub.py`**, battery-aware **`power_sense.py`**, contextual **`return_briefing.py`**, cross-device **`security_sync.py`**, and zero-LLM **`fast_commands.py`** (wired into Telegram `/fast`).
+
 ### Live Operator
 
 The voice receiver can process corrections while a tool runs. One worker dispatches
@@ -380,5 +392,5 @@ python main.py
 
 ## 👤 Ownership & License
 
-**Aura OS** is created, customized, and owned by **Ayush Viradiya** ([github.com/ayush-viradiya](https://github.com/ayush-viradiya)).  
-© 2026 **Ayush Viradiya**. All rights reserved.
+**Aura OS** is created, customized, and maintained by **Ayush Viradiya** ([github.com/ayush-viradiya](https://github.com/ayush-viradiya)).  
+Licensed under **CC BY-NC 4.0** — see [LICENSE](LICENSE) for full terms and required attribution notice.
